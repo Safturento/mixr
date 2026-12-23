@@ -69,6 +69,17 @@ try {
   await page.waitForTimeout(150);
   await expectText('undo turns it back on', await page.lane('Music downstairs'), 'Playing');
 
+  check('a direct output is not late', await page.locator('[data-k="slow"]').count() === 0);
+  const edifier = page.getByLabel('Level on Edifier downstairs, percent');
+  await edifier.fill('90');
+  await edifier.press('Tab');
+  await page.waitForTimeout(150);
+  await expectText('an output that needs a copy says how late it is', await page.locator('#drawer').innerText(), 'Copying the sound takes 80 ms');
+  await expectText('and every output shows its real delay', await page.locator('#drawer').innerText(), 'Heard after 230 ms');
+  await page.shot('late');
+  await edifier.fill('100');
+  await edifier.press('Tab');
+  await page.waitForTimeout(150);
   const delay = page.getByLabel('Delay on Office speakers, milliseconds');
   await delay.fill('175');
   await page.waitForTimeout(150);
@@ -153,6 +164,11 @@ try {
   await page.close();
 
   page = await open('voicemeeter');
+  await expectText('a route with a direct output needs no quiet device', await page.lane('Music downstairs'), 'Playing');
+  const level = page.getByLabel('Level on Edifier downstairs, percent');
+  await level.fill('70');
+  await level.press('Tab');
+  await page.waitForTimeout(150);
   await expectText('a route without a quiet device says so', await page.lane('Music downstairs'), 'Not playing: there is no quiet device ready');
   await page.getByRole('button', { name: 'Settings' }).click();
   await expectText('settings explain why', await page.locator('#drawer').innerText(), 'Voicemeeter is running');

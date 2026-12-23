@@ -12,11 +12,75 @@ public class PlannerTests
         var plan = Planner.Build(Config(Downstairs), World());
 
         Assert.Equal(RouteState.Playing, plan.Routes["downstairs"].State);
-        Assert.Equal(["spotify.exe"], plan.Parked.ToArray());
         Assert.Equal(
             [("downstairs", "edifier", 0), ("downstairs", "office", 150)],
             Heard(plan, "spotify.exe"));
         Assert.Equal([("windows", "office", 0)], Heard(plan, "chrome.exe"));
+    }
+
+    [Theory]
+    [InlineData(100, 0, 80, "edifier", 0, 80)]
+    [InlineData(100, 0, 150, "edifier", 0, 150)]
+    [InlineData(100, 0, 79, "quiet", 80, 159)]
+    [InlineData(100, 0, 0, "quiet", 80, 80)]
+    [InlineData(90, 0, 150, "quiet", 80, 230)]
+    [InlineData(100, 30, 150, "quiet", 80, 200)]
+    [InlineData(100, 100, 250, "quiet", 100, 250)]
+    public void An_app_plays_directly_when_the_other_outputs_can_keep_up(
+        int level, int delay, int otherDelay, string home, int late, int otherLate)
+    {
+        var route = Downstairs with { Outputs = [new("edifier", level, delay), new("office", 100, otherDelay)] };
+
+        var plan = Planner.Build(Config(route), World());
+
+        Assert.Equal(home, plan.Homes["spotify.exe"]);
+        Assert.Equal([("edifier", late), ("office", otherLate)], Late(plan, "downstairs"));
+        Assert.Equal(home == "edifier", plan.Connections.Single(c => c is { Route: "downstairs", Device: "edifier" }).Direct);
+    }
+
+    [Fact]
+    public void An_app_plays_directly_on_the_windows_default()
+    {
+        var route = Downstairs with { Outputs = [new(DeviceKeys.Default, 100, 0), new("edifier", 100, 200)] };
+
+        var plan = Planner.Build(Config(route), World());
+
+        Assert.Equal("office", plan.Homes["spotify.exe"]);
+        Assert.Equal([("edifier", 200), ("office", 0)], Late(plan, "downstairs"));
+    }
+
+    [Fact]
+    public void A_copy_beside_the_original_is_late_by_its_delay_or_as_early_as_possible()
+    {
+        var adds = Downstairs with { Only = false, Outputs = [new("edifier", 100, 0), new("headphones", 100, 200)] };
+
+        var plan = Planner.Build(Config(adds), World());
+
+        Assert.Equal([("edifier", Timing.App), ("headphones", 200)], Late(plan, "downstairs"));
+    }
+
+    [Theory]
+    [InlineData(false, 45)]
+    [InlineData(true, 65)]
+    public void Copies_of_a_device_keep_their_difference_when_nobody_hears_the_device(bool isVirtual, int second)
+    {
+        var world = World();
+        world = world with { Outputs = [.. world.Outputs.Select(o => o.Id == "cable" ? o with { Virtual = isVirtual } : o)] };
+        var copy = CopyOf("cable", "office") with { Outputs = [new("edifier", 100, 0), new("office", 100, 20)] };
+
+        var plan = Planner.Build(Config(copy), world);
+
+        Assert.Equal([("edifier", 45), ("office", second)], Late(plan, "copy"));
+    }
+
+    [Fact]
+    public void A_microphone_on_two_outputs_keeps_the_difference_between_them()
+    {
+        var mic = MicTo("office") with { Outputs = [new("office", 100, 0), new("edifier", 100, 20)] };
+
+        var plan = Planner.Build(Config(mic), World());
+
+        Assert.Equal([("edifier", Timing.Input + 20), ("office", Timing.Input)], Late(plan, "mic"));
     }
 
     [Fact]
@@ -25,7 +89,7 @@ public class PlannerTests
         var plan = Planner.Build(Config(Downstairs), World(without: "edifier"));
 
         Assert.Equal(RouteState.Waiting, plan.Routes["downstairs"].State);
-        Assert.Empty(plan.Parked);
+        Assert.Empty(plan.Homes);
         Assert.Equal([("windows", "office", 0)], Heard(plan, "spotify.exe"));
     }
 
@@ -46,7 +110,7 @@ public class PlannerTests
         var plan = Planner.Build(Config(route), World(without: "edifier"));
 
         Assert.Equal(RouteState.Stuck, plan.Routes["downstairs"].State);
-        Assert.Empty(plan.Parked);
+        Assert.Empty(plan.Homes);
         Assert.Equal([("windows", "office", 0)], Heard(plan, "spotify.exe"));
     }
 
@@ -66,11 +130,21 @@ public class PlannerTests
         };
         Route[] others = problem == "used as an output" ? [MicTo("quiet")] : [];
 
-        var plan = Planner.Build(Config([Downstairs, .. others]), world);
+        var plan = Planner.Build(Config([NeedsQuiet, .. others]), world);
 
         Assert.False(plan.QuietReady);
-        Assert.Empty(plan.Parked);
+        Assert.Empty(plan.Homes);
         Assert.All(plan.Connections.Where(c => c.Route == "downstairs"), c => Assert.Equal(ConnectionStatus.NoQuiet, c.Status));
+    }
+
+    [Fact]
+    public void A_direct_output_needs_no_quiet_device()
+    {
+        var plan = Planner.Build(Config(Downstairs), World(without: "quiet"));
+
+        Assert.False(plan.QuietReady);
+        Assert.Equal(RouteState.Playing, plan.Routes["downstairs"].State);
+        Assert.Equal("edifier", plan.Homes["spotify.exe"]);
     }
 
     [Fact]
@@ -78,7 +152,7 @@ public class PlannerTests
     {
         var adds = Downstairs with { Id = "adds", Only = false, Outputs = [new("edifier", 60, 0)] };
 
-        var plan = Planner.Build(Config(Downstairs, adds), World(without: "quiet"));
+        var plan = Planner.Build(Config(NeedsQuiet, adds), World(without: "quiet"));
 
         Assert.Equal([("adds", "edifier", 0), ("windows", "office", 0)], Heard(plan, "spotify.exe"));
     }
@@ -105,7 +179,7 @@ public class PlannerTests
         var plan = Planner.Build(Config(Downstairs), world);
 
         Assert.Equal(RouteState.Stuck, plan.Routes["downstairs"].State);
-        Assert.Empty(plan.Parked);
+        Assert.Empty(plan.Homes);
         Assert.Equal([("windows", "office", 0)], Heard(plan, "spotify.exe"));
     }
 
@@ -209,7 +283,7 @@ public class PlannerTests
     {
         var plan = Planner.Build(Config(Downstairs with { Only = false }), World());
 
-        Assert.Empty(plan.Parked);
+        Assert.Empty(plan.Homes);
         Assert.Equal([("downstairs", "edifier", 0), ("windows", "office", 0)], Heard(plan, "spotify.exe"));
     }
 
@@ -238,7 +312,7 @@ public class PlannerTests
         var plan = Planner.Build(Config(Downstairs) with { Paused = true }, World());
 
         Assert.Equal(RouteState.Paused, plan.Routes["downstairs"].State);
-        Assert.Empty(plan.Parked);
+        Assert.Empty(plan.Homes);
     }
 
     [Fact]
@@ -263,6 +337,15 @@ public class PlannerTests
     }
 
     [Fact]
+    public void An_app_that_windows_plays_directly_counts_because_it_moves_back_when_mixr_stops()
+    {
+        var plan = Planner.Build(Config(Downstairs with { Outputs = [new("edifier", 100, 0)] }), World());
+
+        Assert.True(plan.Connections.Single(c => c.Route == "downstairs").Direct);
+        Assert.True(plan.CarriesSound);
+    }
+
+    [Fact]
     public void An_app_that_has_a_session_but_is_silent_carries_nothing()
     {
         var world = World() with { Apps = [.. World().Apps.Select(a => a with { Playing = false })] };
@@ -282,6 +365,11 @@ public class PlannerTests
     {
         Assert.True(Planner.Build(Config(MicTo("cable")), World()).CarriesSound);
     }
+
+    private static Route NeedsQuiet { get; } = Downstairs with { Outputs = [new("edifier", 60, 0), new("office", 80, 150)] };
+
+    private static (string Device, int Late)[] Late(Plan plan, string route) =>
+        [.. plan.Connections.Where(c => c.Route == route && c.Status == ConnectionStatus.Ok).Select(c => (c.Device!, c.Late)).Order()];
 
     private static (string Route, string Device, int Delay)[] Heard(Plan plan, string app) =>
     [

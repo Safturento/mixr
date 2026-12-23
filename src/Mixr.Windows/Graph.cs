@@ -46,11 +46,11 @@ internal sealed class Graph(Action streamFailed) : IDisposable
             if (_lanes.TryGetValue(key, out var lane))
             {
                 lane.Connection = connection;
-                lane.Lane.SetDelay(connection.Delay);
+                lane.Lane.SetDelay(LaneDelay(connection));
             }
             else
             {
-                _lanes[key] = new RunningLane(new Lane(connection.Delay, 0), connection);
+                _lanes[key] = new RunningLane(new Lane(LaneDelay(connection), 0), connection);
             }
         }
 
@@ -63,13 +63,18 @@ internal sealed class Graph(Action streamFailed) : IDisposable
     /// <summary>Milliseconds from capture to hearing, by the clock of the output.</summary>
     public double LatencyTo(string endpointId) => _lanes.Single(l => l.Key.Output == endpointId).Value.Lane.LatencyMs;
 
+    /// <summary>Whether every copy of the app has sound ready to play.</summary>
+    public bool IsReady(string app) => _lanes.Values.Where(l => l.Connection.Source is { Kind: SourceKind.App } source && source.Id == app).All(l => l.Lane.IsFlowing);
+
+    public int TimesEmpty => _lanes.Values.Sum(l => l.Lane.TimesEmpty);
+
     /// <summary>Lets lanes be heard. A moved app stays silent here until it has left its own output, so it never plays twice.</summary>
-    public void SetLevels(Predicate<string> isParked)
+    public void SetLevels(Predicate<string> hasMoved)
     {
         foreach (var lane in _lanes.Values)
         {
             var c = lane.Connection;
-            lane.Lane.Gain = c.Only && !isParked(c.Source.Id!) ? 0 : PerceptualGain(c.Level);
+            lane.Lane.Gain = c.Only && !hasMoved(c.Source.Id!) ? 0 : PerceptualGain(c.Level);
         }
     }
 
@@ -101,6 +106,9 @@ internal sealed class Graph(Action streamFailed) : IDisposable
     {
         CloseUnused([]);
     }
+
+    /// <summary>A lane with no delay is heard as early as this kind of source allows.</summary>
+    private static int LaneDelay(Connection connection) => connection.Late - Timing.Earliest(connection.Source.Kind);
 
     private static float PerceptualGain(int level) => level / 100f * (level / 100f);
 

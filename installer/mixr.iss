@@ -537,9 +537,9 @@ begin
   if Names = '' then
     Names := '  (mixr could not read which)' + #13#10;
   Question :=
-    'These apps are closed, and Windows still sends their sound to the quiet device:' + #13#10#13#10 +
+    'These apps are closed, and Windows still sends their sound where mixr put them:' + #13#10#13#10 +
     Names + #13#10 +
-    'mixr can only put them back while they are open. If you remove mixr now, they stay silent ' +
+    'mixr can only put them back while they are open. If you remove mixr now, they stay there ' +
     'until you choose another output for them in the Windows sound settings.' + #13#10#13#10 +
     'Remove mixr anyway? Choose No to keep mixr. It then puts each app back when you open it.';
   if UninstallSilent then

@@ -7,6 +7,7 @@ namespace Mixr.Windows.Streams;
 internal sealed class RenderStream(string deviceId) : AudioThread($"output {deviceId}")
 {
     private const long MinimumBuffer = 30 * 10_000;
+    private const int PeriodsToHold = 2;
 
     private volatile Lane[] _lanes = [];
 
@@ -31,15 +32,15 @@ internal sealed class RenderStream(string deviceId) : AudioThread($"output {devi
             Guid.Empty);
         client.SetEventHandle(wakeHandle);
         var render = client.AudioRenderClient;
-        var capacity = client.BufferSize;
+        var hold = Math.Min(client.BufferSize, (int)(PeriodsToHold * client.DefaultDevicePeriod * Lane.SampleRate / TimeSpan.TicksPerSecond));
         var queue = new OutputQueue(client.AudioClockClient);
-        Fill(render, capacity, null);
-        queue.Sent(capacity);
+        Fill(render, hold, null);
+        queue.Sent(hold);
         client.Start();
 
         while (waitForAudio())
         {
-            var free = capacity - client.CurrentPadding;
+            var free = hold - client.CurrentPadding;
             if (free > 0)
             {
                 Fill(render, free, queue.ShortBy());

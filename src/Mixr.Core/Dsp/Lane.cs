@@ -17,7 +17,7 @@ public sealed class Lane
     public const int MaxDelayMs = 2_000;
 
     /// <summary>Fill kept on top of the requested delay so 10 ms device bursts never run it dry.</summary>
-    public const int SafetyMs = 35;
+    public const int SafetyMs = 25;
 
     private const int CapacityFrames = 1 << 17;
     private const int Mask = CapacityFrames - 1;
@@ -48,7 +48,7 @@ public sealed class Lane
     private int _room;
     private int _smallestBlock = int.MaxValue;
     private int _blocksSeen;
-    private bool _flowing;
+    private volatile bool _flowing;
 
     public Lane(int delayMs, float gain, TimeProvider? clock = null)
     {
@@ -65,6 +65,12 @@ public sealed class Lane
     }
 
     public double Ratio { get; private set; } = 1;
+
+    /// <summary>Whether it has filled up to its delay and hands out sound.</summary>
+    public bool IsFlowing => _flowing;
+
+    /// <summary>How often the lane ran empty. Normal when a source stops, a dropout when it does not.</summary>
+    public int TimesEmpty { get; private set; }
 
     public double BufferedMs => (Volatile.Read(ref _written) - Volatile.Read(ref _read)) * 1000.0 / SampleRate;
 
@@ -153,6 +159,7 @@ public sealed class Lane
             FadeOut(mix, frames, written - _read);
             Volatile.Write(ref _read, written);
             _flowing = false;
+            TimesEmpty++;
             return;
         }
 

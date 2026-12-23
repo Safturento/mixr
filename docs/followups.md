@@ -53,15 +53,17 @@ Format: see `~/.claude/conventions/followups.md`.
 
 ### 2026-12-23 — Lower the added latency
 
-**What:** Routed sound arrives about 100 ms late before any chosen delay. That does not matter for music, but it does for games, video and hearing your own microphone.
+**What:** A copy of an app is heard at least 80 ms after the app itself. That is exact and harmless when the chosen delay is longer. It still shows when two outputs should play at 0 ms, when a level below 100% needs a copy, and for microphones (90 ms).
 
-**Why noticed:** Measured in the live test. The parts are the app's own output buffer, the 35 ms safety fill, and the 30 ms output buffer.
+**Why noticed:** The owner asked to get rid of the first version's 100 ms. Playing directly removed it for most routes, and this is what is left.
 
-**Anchors:** `src/Mixr.Core/Dsp/Lane.cs` (`SafetyMs`), `src/Mixr.Windows/Streams/RenderStream.cs` (`MinimumBuffer`).
+**Anchors:** `src/Mixr.Core/Routing/Timing.cs`, `src/Mixr.Core/Dsp/Lane.cs` (`SafetyMs`), `src/Mixr.Windows/Streams/RenderStream.cs` (`PeriodsToHold`), `src/Mixr.Windows/Streams/CaptureStream.cs`.
 
-**What's been considered:** Smaller buffers risk dropouts when the PC is busy. The prototype favors no dropouts.
+**What's been considered:** The Focusrite and VoiceMeeter drivers only allow 10 ms blocks in shared mode, so the low latency mode of `IAudioClient3` changes nothing. Windows hands over a whole device about 40 ms sooner than one app. Capturing the quiet device itself would save that, but only while a single app is parked there.
 
-**Shape of work:** Measure dropouts at smaller sizes, then maybe a "low latency" choice for each route.
+**Shape of work:** Capture the quiet device when exactly one app is parked on it, and go back to capturing the app when a second one arrives. Measure dropouts again.
+
+**Open questions:** Is a level below 100% common? Windows' own volume for the app could set it on a direct output, but the copies would become quieter too.
 
 ### 2026-12-23 — Refuse loops through cables that share a driver name
 

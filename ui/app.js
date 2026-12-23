@@ -197,16 +197,21 @@ function routeEditor(r, chev) {
     const here = mine.filter(c => c.asked === o.device), follow = o.device === 'default' ? `Now ${devName(S.world.defaultOut)}` : '';
     const c = here.find(isBroken) ?? here.find(c => c.status === 'covered') ?? (here.length && here.every(c => c.status === 'already') ? here[0] : null);
     const x = c && problem(c); if (x) return { ...x, t: [follow, x.t].filter(Boolean).join('. ') };
-    const d = outDev(resolveOutput(o.device)); return { t: !d?.connected ? 'Not connected' : follow };
+    const d = outDev(resolveOutput(o.device)), late = here.find(c => c.status === 'ok' && c.late > c.delay);
+    return { t: !d?.connected ? 'Not connected' : [follow, late && `Heard after ${late.late} ms`].filter(Boolean).join('. ') };
   };
   const problem = c => {
     if (c.status === 'covered' && isBroken(c.by)) return problem(c.by);
     if (c.status === 'covered') return { t: c.by.route === r.id ? `Same as ${refName(c.by.asked, 'output')} above, so skipped` : `${srcTitle(c.source)} uses ${c.by.level}% and ${c.by.delay} ms from ${via(c.by.route)}, which is higher in the list` };
     if (c.status === 'already') return { t: 'Already plays here. Level and delay have no effect' };
-    return { t: { missing: 'Not connected', held: 'In exclusive use by another app. Retrying', loop: 'Left out: this would feed back into itself', noQuiet: 'Needs a quiet device. See Settings', refused: `Windows does not let mixr take ${appName(c.source.id)}. Retrying` }[c.status], bad: true };
+    return { t: { missing: 'Not connected', held: 'In exclusive use by another app. Retrying', loop: 'Left out: this would feed back into itself', noQuiet: 'Needs a quiet device (see Settings), or one output at 100% and 0 ms with the others at 80 ms or more', refused: `Windows does not let mixr take ${appName(c.source.id)}. Retrying` }[c.status], bad: true };
   };
   const apps = r.sources.filter(s => s.kind === 'app');
   const bt = r.outputs.filter(isBluetooth), wired = r.outputs.filter(o => !isBluetooth(o));
+  const lag = bt.length && wired.length && r.outputs.every(o => !o.delay);
+  const slow = lag ? [] : mine.filter(c => c.status === 'ok' && c.late > c.delay), isApp = slow.some(c => c.source.kind === 'app');
+  const slowNote = `Copying the sound takes ${Math.min(...slow.map(c => c.late))} ms, so ${isApp && !r.only ? 'it plays at least that long after the app itself' : isApp && slow.length > 1 ? 'these outputs all play later than you set, by the same amount' : 'it plays later than you set'}.`
+    + (!isApp || !r.only ? '' : r.outputs.length > 1 ? ' Nothing is late when one output is at 100% and 0 ms and the others at 80 ms or more.' : ' Nothing is late at 100% and 0 ms.');
   const suggest = bt.find(o => o.device !== 'default' && !r.tests.some(t => t.device === o.device));
   const devOpts = (flow, v) => S.world[flow + 's'].filter(d => d.id !== S.config.quietDevice).map(d => `<option value="${d.id}" ${d.id === v ? 'selected' : ''}>${esc(devName(d.id))}</option>`).join('');
   const testRow = (t, n) => { const subj = t.kind === 'default' ? 'def:' + t.flow : 'dev:' + t.flow + ':' + t.device; return `<div class="test" data-k="t${n}"><div>
@@ -243,12 +248,13 @@ function routeEditor(r, chev) {
         <span class="unit"><input class="num" type="number" min="0" max="2000" step="5" value="${o.delay}" data-in="delay" data-n="${n}" ${id} aria-label="Delay on ${nm}, milliseconds"><span>ms</span></span>
         <button class="icon" data-act="delOutput" data-n="${n}" ${id} aria-label="Remove ${nm}">${I.x}</button></div>`; }).join('')}
       <button class="btn" data-k="addout" data-act="pick" data-what="output" ${id} style="margin-top:4px">Add output</button>
-      ${bt.length && wired.length && r.outputs.every(o => !o.delay) ? `<p class="note" data-k="lag">${esc(refName(bt[0].device, 'output'))} is Bluetooth and plays late. Delay the others so they match. <button class="btn" data-act="suggestDelay" ${id}>Delay the others by 150 ms</button></p>` : ''}
+      ${lag ? `<p class="note" data-k="lag">${esc(refName(bt[0].device, 'output'))} is Bluetooth and plays late. Delay the others so they match. <button class="btn" data-act="suggestDelay" ${id}>Delay the others by 150 ms</button></p>` : ''}
+      ${slow.length ? `<p class="note" data-k="slow">${esc(slowNote)}</p>` : ''}
       ${p.echo?.length ? `<p class="note bad" data-k="echo">${esc(list(uniq(p.echo.map(e => appName(e.app)))))} reaches ${esc(devName(p.echo[0].device))} twice: directly and inside this copy. You will hear an echo.</p>` : ''}</div></div>`;
 }
 
 const reason = c => {
-  const where = devName(c.dev), how = [c.level !== 100 && `at ${c.level}%`, c.delay && `${c.delay} ms late`].filter(Boolean).join(', ');
+  const where = devName(c.dev), how = [c.level !== 100 && `at ${c.level}%`, c.late && `${c.late} ms late`, c.direct && 'directly through Windows'].filter(Boolean).join(', ');
   const own = c.asked === 'default' ? 'the Windows default output' : 'its own setting in the Windows volume mixer', r = c.route === 'windows' ? own : `the route ${via(c.route)}`;
   if (c.status === 'ok') return `${c.sounding ? 'Playing' : 'Ready to play'} on ${where}${how ? ' ' + how : ''} because of ${r}.`;
   if (c.status === 'inactive') return `Would play on ${where} through ${via(c.route)}, which is ${S.plan.routes[c.route].gate === 'waiting' ? 'waiting' : S.plan.routes[c.route].gate}.`;
@@ -260,9 +266,9 @@ const facts = (title, state, chev, body) => `<div class="dhead"><h2>${esc(title)
 
 function sourceFacts(key, chev) {
   const s = rows().srcs.find(x => x.key === key); if (!s) { view.sel = null; return facts('Gone', 'This source is no longer here.', chev, ''); }
-  const mine = S.plan.connections.filter(c => c.src === key), parked = s.kind === 'app' && S.plan.parked.includes(s.id);
+  const mine = S.plan.connections.filter(c => c.src === key), home = s.kind === 'app' && S.plan.homes[s.id];
   return facts(srcTitle(s), srcState(s).t, chev, `<ul>${mine.map(c => `<li class="${isBroken(c) ? 'bad' : ''}">${esc(reason(c))}</li>`).join('') || '<li>Not sent anywhere right now.</li>'}</ul>
-    ${parked ? `<p class="note">Its own sound is parked on ${esc(devName(S.config.quietDevice))}, which nobody hears. mixr plays it on the outputs above. It goes back to Windows when the route stops.</p>` : ''}
+    ${home ? `<p class="note">${home === S.config.quietDevice ? `Its own sound is parked on ${esc(devName(home))}, which nobody hears. mixr plays it on the outputs above.` : `mixr told Windows to play it on ${esc(devName(home))} directly.`} It goes back when the route stops.</p>` : ''}
     ${ownOutputNote(s)}
     <div class="row"><button class="btn main" data-act="new" data-src="${esc(key)}">New route from ${esc(srcTitle(s))}</button></div>`);
 }
@@ -270,7 +276,7 @@ function ownOutputNote(s) {
   const own = s.kind === 'app' && S.world.apps.find(a => a.id === s.id)?.ownOutput;
   if (!own) return '';
   const lost = own === S.config.quietDevice;
-  return `<p class="note ${lost ? 'bad' : ''}">The Windows volume mixer sends ${esc(srcTitle(s))} to ${esc(devName(own))}${!lost ? '' : S.world.quietBlocker ? ', which is the quiet device. Once that device is ready, you cannot hear it when no route plays it' : ', which is the quiet device, so you cannot hear it when no route plays it'}. ${S.plan.parked.includes(s.id) ? 'Switch the route off to change this.' : `<button class="btn" data-act="followWindows" data-app="${esc(s.id)}">Follow the Windows default instead</button>`}</p>`;
+  return `<p class="note ${lost ? 'bad' : ''}">The Windows volume mixer sends ${esc(srcTitle(s))} to ${esc(devName(own))}${!lost ? '' : S.world.quietBlocker ? ', which is the quiet device. Once that device is ready, you cannot hear it when no route plays it' : ', which is the quiet device, so you cannot hear it when no route plays it'}. ${S.plan.homes[s.id] ? 'Switch the route off to change this.' : `<button class="btn" data-act="followWindows" data-app="${esc(s.id)}">Follow the Windows default instead</button>`}</p>`;
 }
 function outputFacts(id, chev) {
   const d = outDev(id); if (!d) return facts('Gone', 'This output is no longer here.', chev, '');
@@ -302,10 +308,10 @@ function updateRow() {
     ${u.canInstall ? `<p class="note">${when}Installing interrupts all routes for a few seconds.</p>` : ''}`;
 }
 function settings(chev) {
-  const opts = S.world.outputs.filter(d => d.virtual || d.id === S.config.quietDevice), why = S.world.quietBlocker ?? (S.config.quietDevice ? 'It is disconnected, is the Windows default, or is used in a route.' : 'Pick one so routes can delay apps or move them.');
+  const opts = S.world.outputs.filter(d => d.virtual || d.id === S.config.quietDevice), why = S.world.quietBlocker ?? (S.config.quietDevice ? 'It is disconnected, is the Windows default, or is used in a route.' : 'Without one, only routes that let Windows play the app directly can run.'), parked = Object.keys(S.plan.homes).filter(a => S.plan.homes[a] === S.config.quietDevice);
   return facts('Settings', '', chev, `<div class="row"><label for="qd">Quiet device</label><select id="qd" data-in="quiet"><option value="" ${S.config.quietDevice ? '' : 'selected'}>None</option>${opts.map(d => `<option value="${d.id}" ${d.id === S.config.quietDevice ? 'selected' : ''}>${esc(d.name)}${d.connected ? '' : ' (not available)'}</option>`).join('')}</select>${S.plan.quietReady ? '<span class="truth yes">Ready</span>' : `<span class="truth bad">Not ready. ${esc(why)}</span>`}</div>
-    <p class="note">To delay an app or move it off its normal output, mixr points the app at a device nobody hears and plays a copy where you want it. Pick a virtual device you do not listen to. Routes cannot use it as an output.</p>
-    <p>${S.plan.parked.length ? `Parked there now: ${esc(list(S.plan.parked.map(appName)))}.` : 'No app is parked there now.'}</p>
+    <p class="note">Windows can play an app directly on one output, at 100% and 0 ms, while the others are at 80 ms or more. For anything else, mixr points the app at a device nobody hears and plays copies where you want them. Pick a virtual device you do not listen to. Routes cannot use it as an output.</p>
+    <p>${parked.length ? `Parked there now: ${esc(list(parked.map(appName)))}.` : 'No app is parked there now.'}</p>
     <div class="row"><button class="btn" data-act="pause">${S.config.paused ? 'Resume all routes' : 'Pause all routes and put every app back'}</button>
       <label class="radio"><input type="checkbox" data-in="autostart" ${S.autostart ? 'checked' : ''}>Start mixr with Windows</label></div>
     ${updateRow()}
