@@ -98,13 +98,12 @@ public class LaneTests
     {
         float[] samples = [0.5f, -0.5f, 3f, -3f];
 
-        var peak = Limiter.Apply(samples);
+        Limiter.Apply(samples);
 
         Assert.Equal(0.5f, samples[0]);
         Assert.Equal(-0.5f, samples[1]);
         Assert.InRange(samples[2], 0.9f, 1f);
         Assert.InRange(samples[3], -1f, -0.9f);
-        Assert.Equal(samples[2], peak);
     }
 
     private static float[] Run(Lane lane, int seconds, Func<double, float> input, double writerSpeed = 1)

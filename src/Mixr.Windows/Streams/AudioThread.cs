@@ -1,17 +1,19 @@
 using System.Runtime.InteropServices;
 
-namespace Mixr.App.Audio;
+namespace Mixr.Windows.Streams;
 
 /// <summary>
 /// Runs one WASAPI stream on its own high-priority thread. A stream never restarts itself: it runs
-/// until stopped or until Windows takes the device away, and then reports why through <see cref="Error"/>.
+/// until stopped, or until Windows takes the device away, and then <see cref="Error"/> says why.
 /// </summary>
 internal abstract class AudioThread : IDisposable
 {
+    private static readonly TimeSpan OpenTimeout = TimeSpan.FromSeconds(5);
+
     private readonly Thread _thread;
     private readonly AutoResetEvent _wake = new(false);
+    private readonly ManualResetEventSlim _opened = new(false);
     private volatile bool _stopping;
-    private float _peak;
 
     protected AudioThread(string name)
     {
@@ -24,36 +26,32 @@ internal abstract class AudioThread : IDisposable
     /// <summary>The HRESULT that ended the stream, or null while it is healthy.</summary>
     public int? Error { get; private set; }
 
-    public bool Running { get; private set; }
+    /// <summary>Starts the stream and waits until audio flows. Returns false when the device refused.</summary>
+    public bool Open()
+    {
+        _thread.Start();
+        if (!_opened.Wait(OpenTimeout))
+        {
+            Error ??= Hresults.Timeout;
+        }
 
-    public void Start() => _thread.Start();
-
-    /// <summary>Returns the loudest sample since the last call.</summary>
-    public float TakePeak() => Interlocked.Exchange(ref _peak, 0);
+        return Error is null;
+    }
 
     public void Dispose()
     {
         _stopping = true;
         _wake.Set();
-        if (_thread.IsAlive && Thread.CurrentThread != _thread)
+        if (_thread.IsAlive)
         {
-            _thread.Join();
+            _thread.Join(OpenTimeout);
         }
 
-        _wake.Dispose();
         GC.SuppressFinalize(this);
     }
 
     /// <summary>Opens the device, then moves audio each time <paramref name="waitForAudio"/> returns true.</summary>
-    protected abstract void Pump(IntPtr wakeHandle, Func<bool> waitForAudio);
-
-    protected void ReportPeak(float peak)
-    {
-        if (peak > Volatile.Read(ref _peak))
-        {
-            Volatile.Write(ref _peak, peak);
-        }
-    }
+    protected abstract void Pump(nint wakeHandle, Func<bool> waitForAudio);
 
     private void Run()
     {
@@ -63,20 +61,21 @@ internal abstract class AudioThread : IDisposable
         {
             Pump(_wake.SafeWaitHandle.DangerousGetHandle(), WaitForAudio);
         }
-        catch (Exception e) when (e is COMException or ExternalException or InvalidOperationException or ArgumentException or NotSupportedException)
+        catch (Exception e) when (!_stopping)
         {
+            // Every failure here is Windows refusing or removing a device. The engine reads the code and replans.
             Error = e.HResult;
         }
         finally
         {
-            Running = false;
+            _opened.Set();
             if (priority != 0)
             {
                 AvRevertMmThreadCharacteristics(priority);
             }
         }
 
-        if (Error is not null && !_stopping)
+        if (Error is not null)
         {
             Failed?.Invoke();
         }
@@ -84,7 +83,7 @@ internal abstract class AudioThread : IDisposable
 
     private bool WaitForAudio()
     {
-        Running = true;
+        _opened.Set();
         _wake.WaitOne(200);
         return !_stopping;
     }

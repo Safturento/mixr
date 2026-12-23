@@ -2,7 +2,7 @@ using Mixr.Core.Dsp;
 using NAudio.CoreAudioApi;
 using NAudio.Wave;
 
-namespace Mixr.App.Audio;
+namespace Mixr.Windows.Streams;
 
 /// <summary>Mixes its lanes into one output device. Always shared mode, so other apps keep working.</summary>
 internal sealed class RenderStream(string deviceId) : AudioThread($"output {deviceId}")
@@ -18,7 +18,7 @@ internal sealed class RenderStream(string deviceId) : AudioThread($"output {devi
         set => _lanes = [.. value];
     }
 
-    protected override unsafe void Pump(IntPtr wakeHandle, Func<bool> waitForAudio)
+    protected override unsafe void Pump(nint wakeHandle, Func<bool> waitForAudio)
     {
         using var devices = new MMDeviceEnumerator();
         using var client = devices.GetDevice(deviceId).CreateAudioClient();
@@ -58,7 +58,7 @@ internal sealed class RenderStream(string deviceId) : AudioThread($"output {devi
             lane.MixInto(mix);
         }
 
-        ReportPeak(Limiter.Apply(mix));
+        Limiter.Apply(mix);
         render.ReleaseBuffer(frames, AudioClientBufferFlags.None);
     }
 }

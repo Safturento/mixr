@@ -2,7 +2,7 @@ using Mixr.Core.Dsp;
 using NAudio.CoreAudioApi;
 using NAudio.Wave;
 
-namespace Mixr.App.Audio;
+namespace Mixr.Windows.Streams;
 
 /// <summary>Reads one source (a microphone, one app, or everything an output plays) into its lanes.</summary>
 internal sealed class CaptureStream : AudioThread
@@ -39,7 +39,7 @@ internal sealed class CaptureStream : AudioThread
             () => AudioClient.ActivateProcessLoopbackAsync(processId, ProcessLoopbackMode.IncludeTargetProcessTree).GetAwaiter().GetResult(),
             AudioClientStreamFlags.Loopback);
 
-    protected override unsafe void Pump(IntPtr wakeHandle, Func<bool> waitForAudio)
+    protected override unsafe void Pump(nint wakeHandle, Func<bool> waitForAudio)
     {
         using var client = _open();
         var format = WaveFormat.CreateIeeeFloatWaveFormat(Lane.SampleRate, Lane.Channels);
@@ -88,13 +88,5 @@ internal sealed class CaptureStream : AudioThread
         {
             lane.Write(samples);
         }
-
-        var peak = 0f;
-        foreach (var sample in samples)
-        {
-            peak = Math.Max(peak, Math.Abs(sample));
-        }
-
-        ReportPeak(peak);
     }
 }

@@ -1,0 +1,196 @@
+using System.Collections.Immutable;
+using System.Diagnostics;
+using Mixr.Core;
+using Mixr.Core.Dsp;
+using Mixr.Core.Routing;
+using Mixr.LiveTest;
+using Mixr.Windows;
+using NAudio.CoreAudioApi;
+
+// Checks the engine against the real Windows audio system. It plays only -70 dBFS clicks, touches only its
+// own test app, and never changes a Windows default. Usage: Mixr.LiveTest <output> <quiet device>
+if (Guard.TryRun(args))
+{
+    return 0;
+}
+
+switch (args)
+{
+    case ["click"]:
+        Clicker.Run();
+        return 0;
+    case ["engine", var configFolder]:
+        RunEngine(configFolder);
+        return 0;
+    case [var outputName, var quietName]:
+        return RunAll(outputName, quietName);
+    default:
+        Console.WriteLine("Usage: Mixr.LiveTest <part of an output's name> <part of the quiet device's name>");
+        return 2;
+}
+
+static int RunAll(string outputName, string quietName)
+{
+    const string app = "mixr-test-clicker.exe";
+    var here = AppContext.BaseDirectory;
+    var exe = Path.Combine(here, app);
+    File.Copy(Environment.ProcessPath!, exe, overwrite: true);
+    var output = Find(outputName);
+    var quiet = Find(quietName);
+    var failures = 0;
+
+    void Check(string what, bool passed, string saw)
+    {
+        failures += passed ? 0 : 1;
+        Console.WriteLine($"{(passed ? "PASS" : "FAIL")}  {what}  [{saw}]");
+    }
+
+    var route = new Route(
+        "test", "Test", 0, true, true, Match.All,
+        [new Test(TestKind.Connected, Flow.Output, output, true)],
+        [new SourceRef(SourceKind.App, app)],
+        [new Target(output, 100, 150)]);
+
+    using (var clicker = Clicker.Start(exe))
+    {
+        Thread.Sleep(800);
+        var before = OutputOf(clicker);
+        var folder = NewFolder();
+        using (var engine = StartEngine(folder, quiet, route, out var states))
+        {
+            WaitUntil(() => IsOn(clicker, quiet));
+            Thread.Sleep(500);
+            Check("a routed app moves to the quiet device", IsOn(clicker, quiet), Describe(clicker));
+            Check("the route reports that it is playing", states().Plan.Routes["test"].State == RouteState.Playing, states().Plan.Routes["test"].State.ToString());
+
+            var gaps = Gaps(Listener.Clicks(Environment.ProcessId, TimeSpan.FromSeconds(5)));
+            Check("each click is heard once more, later", gaps.Count >= 3 && gaps.All(g => g is > 150 and < 320), Show(gaps));
+
+            engine.Send(new Edit.PutRoute(route with { Outputs = [new(output, 100, 250)] }));
+            Thread.Sleep(1500);
+            var later = Gaps(Listener.Clicks(Environment.ProcessId, TimeSpan.FromSeconds(5)));
+            var change = later.DefaultIfEmpty().Average() - gaps.DefaultIfEmpty().Average();
+            Check("100 ms more delay is heard 100 ms later", Math.Abs(change - 100) < 15, $"{change:F1} ms");
+
+            engine.Send(new Edit.PutRoute(route with { Enabled = false }));
+            WaitUntil(() => SameAs(before, clicker));
+            Check("switching the route off puts the app back", SameAs(before, clicker), Describe(clicker));
+        }
+
+        // Two outputs at once, straight through the graph: the quiet device doubles as the second speaker.
+        TestTwoOutputs(clicker, app, output, quiet, Check);
+
+        using (var engine = Process.Start(EngineProcess(folder = NewFolder(), quiet, route))!)
+        {
+            WaitUntil(() => IsOn(clicker, quiet));
+            Check("another mixr process parks the app", IsOn(clicker, quiet), Describe(clicker));
+            engine.Kill();
+            engine.WaitForExit();
+            WaitUntil(() => SameAs(before, clicker));
+            Check("the guard puts the app back after a crash", SameAs(before, clicker), Describe(clicker));
+        }
+
+        using (var engine = Process.Start(EngineProcess(folder = NewFolder(), quiet, route))!)
+        {
+            WaitUntil(() => IsOn(clicker, quiet));
+            clicker.StandardInput.Close();
+            clicker.WaitForExit();
+            engine.Kill();
+            engine.WaitForExit();
+            using var reopened = Clicker.Start(exe);
+            Thread.Sleep(300);
+            WaitUntil(() => SameAs(before, reopened));
+            Check("an app that closed while parked is put back when it reopens", SameAs(before, reopened), Describe(reopened));
+            Thread.Sleep(1500);
+            reopened.StandardInput.Close();
+            reopened.WaitForExit();
+        }
+    }
+
+    Console.WriteLine(failures == 0 ? "All live checks passed." : $"{failures} live checks failed.");
+    return failures == 0 ? 0 : 1;
+}
+
+static void TestTwoOutputs(Process clicker, string app, string first, string second, Action<string, bool, string> check)
+{
+    var world = new World(
+        [new(first, first, first, first, true), new(second, second, second, second, true)],
+        [],
+        null,
+        null,
+        [new App(app, app, true, false, null, [(uint)clicker.Id])]);
+    Connection To(string device, int delay) =>
+        new("test", new ResolvedSource(SourceKind.App, app), device, device, 100, delay, false, ConnectionStatus.Ok, true);
+    var plan = new Plan(ImmutableDictionary<string, RouteReport>.Empty, [To(first, 150), To(second, 0)], [], true);
+
+    using var graph = new Graph(() => { });
+    var opened = graph.Apply(plan, world, (id, code) => Console.WriteLine($"{id} refused 0x{code:X8}"));
+    graph.SetLevels(_ => true);
+    Thread.Sleep(1000);
+    var clicks = Listener.Clicks(Environment.ProcessId, TimeSpan.FromSeconds(6));
+    var apart = clicks.Zip(clicks.Skip(1), (a, b) => b - a).Where(g => g is > 100 and < 200).ToList();
+    check("one app plays on two outputs, 150 ms apart", opened && apart.Count >= 3 && apart.All(g => Math.Abs(g - 150) < 25), Show(apart));
+}
+
+static void RunEngine(string folder)
+{
+    using var held = EngineLock.TryTake(folder)!;
+    Log.Open(folder);
+    Guard.Start(folder);
+    using var engine = new Engine(new EngineOptions(folder) { RefuseAudibleQuietDevice = false }, held);
+    engine.Start();
+    Thread.Sleep(Timeout.Infinite);
+}
+
+static Engine StartEngine(string folder, string quiet, Route route, out Func<StateMessage> latest)
+{
+    WriteConfig(folder, quiet, route);
+    StateMessage? last = null;
+    Log.Open(folder);
+    var engine = new Engine(new EngineOptions(folder) { RefuseAudibleQuietDevice = false }, EngineLock.TryTake(folder)!);
+    engine.StateChanged += state => last = state;
+    engine.Start();
+    latest = () => last!;
+    return engine;
+}
+
+static ProcessStartInfo EngineProcess(string folder, string quiet, Route route)
+{
+    WriteConfig(folder, quiet, route);
+    return new ProcessStartInfo(Environment.ProcessPath!, ["engine", folder]) { UseShellExecute = false };
+}
+
+static void WriteConfig(string folder, string quiet, Route route) =>
+    new JsonFile<Config>(Path.Combine(folder, "config.json"), Config.Empty)
+        .Write(Config.Empty with { QuietDevice = quiet, Routes = [route] });
+
+static string NewFolder() => Directory.CreateTempSubdirectory("mixr-live-").FullName;
+
+static string Find(string name)
+{
+    using var devices = new MMDeviceEnumerator();
+    return devices.EnumerateAudioEndPoints(DataFlow.Render, DeviceState.Active).Single(d => d.FriendlyName.Contains(name)).ID;
+}
+
+static string?[] OutputOf(Process process) => AppOutputPolicy.Read((uint)process.Id) ?? ["unreadable"];
+
+static bool IsOn(Process process, string endpointId) => OutputOf(process).All(role => role == endpointId);
+
+static bool SameAs(string?[] before, Process process) => OutputOf(process).SequenceEqual(before);
+
+static string Describe(Process process) => string.Join(", ", OutputOf(process).Select(role => role ?? "default").Distinct());
+
+static void WaitUntil(Func<bool> done)
+{
+    var clock = Stopwatch.StartNew();
+    while (!done() && clock.Elapsed < TimeSpan.FromSeconds(8))
+    {
+        Thread.Sleep(50);
+    }
+}
+
+// Clicks come once a second, so a shorter gap is between a click and mixr's copy of it.
+static List<double> Gaps(List<double> clicks) =>
+    [.. clicks.Zip(clicks.Skip(1), (a, b) => b - a).Where(g => g < 600)];
+
+static string Show(IEnumerable<double> gaps) => string.Join(", ", gaps.Select(g => $"{g:F1}")) + " ms";
