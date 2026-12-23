@@ -104,6 +104,7 @@ var
   UpdateMode: String;      { 'tray', 'window' or '' when a person runs the wizard }
   Updating: Boolean;
   MixrWasRunning: Boolean; { mixr.exe was open when setup first looked }
+  QuitAsked: Boolean;
   MixrStopped: Boolean;    { setup told mixr to quit and mixr.exe was released }
   InstallDone: Boolean;
 
@@ -146,6 +147,7 @@ var
   Waited: Integer;
 begin
   MixrWasRunning := IsLocked(ExePath);
+  QuitAsked := True;
   SetQuitEvent;
   Waited := 0;
   while IsLocked(ExePath) and (Waited < StopTimeoutMs) do
@@ -229,7 +231,8 @@ end;
 procedure DeinitializeSetup;
 begin
   ClearQuitEvent;
-  if (not InstallDone) and MixrStopped and (Updating or MixrWasRunning) then
+  { An update starts mixr even when mixr.exe stayed locked: mixr may have quit while its guard hung on. }
+  if (not InstallDone) and ((Updating and QuitAsked) or (MixrStopped and MixrWasRunning)) then
   begin
     Log('Setup did not finish. mixr is started again.');
     if UpdateMode = 'window' then
