@@ -285,6 +285,21 @@ function windowsFacts(chev) {
   const mine = S.plan.connections.filter(c => c.route === 'windows');
   return facts('No route', 'Always last', chev, `<p>Apps that no route replaces play where Windows sends them, which is the default output (now ${esc(devName(S.world.defaultOut))}) unless you picked another one in the Windows volume mixer. mixr does not touch these apps. When Windows changes its default, they move with it.</p><p>${mine.length ? 'Right now: ' + esc(list(mine.map(c => appName(c.source.id)))) + '.' : 'No app is here right now.'}</p>`);
 }
+function updateRow() {
+  const u = S.update;
+  if (!u) return '';
+  const [text, tone] = {
+    development: ['A development build. It does not update itself.', ''],
+    current: ['Up to date', 'yes'],
+    couldNotCheck: ['Could not check for updates. mixr tries again soon.', 'bad'],
+    downloading: [`Downloading ${u.available}`, ''],
+    ready: [`${u.available} is ready`, ''],
+    didNotInstall: [`${u.available} did not install`, 'bad'],
+  }[u.phase];
+  const when = u.phase === 'ready' ? 'mixr installs it by itself when this window is closed and no route has carried sound for 2 minutes. ' : u.phase === 'didNotInstall' ? 'mixr will not try again by itself. ' : '';
+  return `<div class="row"><span>mixr ${esc(u.running)}</span><span class="truth ${tone}">${esc(text)}</span>${u.canInstall ? `<button class="btn" data-act="install">${u.phase === 'ready' ? 'Install now' : 'Try again'}</button>` : ''}</div>
+    ${u.canInstall ? `<p class="note">${when}Installing interrupts all routes for a few seconds.</p>` : ''}`;
+}
 function settings(chev) {
   const opts = S.world.outputs.filter(d => d.virtual || d.id === S.config.quietDevice), why = S.world.quietBlocker ?? (S.config.quietDevice ? 'It is disconnected, is the Windows default, or is used in a route.' : 'Pick one so routes can delay apps or move them.');
   return facts('Settings', '', chev, `<div class="row"><label for="qd">Quiet device</label><select id="qd" data-in="quiet"><option value="" ${S.config.quietDevice ? '' : 'selected'}>None</option>${opts.map(d => `<option value="${d.id}" ${d.id === S.config.quietDevice ? 'selected' : ''}>${esc(d.name)}${d.connected ? '' : ' (not available)'}</option>`).join('')}</select>${S.plan.quietReady ? '<span class="truth yes">Ready</span>' : `<span class="truth bad">Not ready. ${esc(why)}</span>`}</div>
@@ -292,6 +307,7 @@ function settings(chev) {
     <p>${S.plan.parked.length ? `Parked there now: ${esc(list(S.plan.parked.map(appName)))}.` : 'No app is parked there now.'}</p>
     <div class="row"><button class="btn" data-act="pause">${S.config.paused ? 'Resume all routes' : 'Pause all routes and put every app back'}</button>
       <label class="radio"><input type="checkbox" data-in="autostart" ${S.autostart ? 'checked' : ''}>Start mixr with Windows</label></div>
+    ${updateRow()}
     <p class="note">Keys: Alt+N makes a route. Arrow keys move around the map. Space switches a route on or off. Alt+Up and Alt+Down reorder the chosen route. Ctrl+Z undoes. Esc hides this panel.</p>`);
 }
 function intro(chev) {
@@ -368,6 +384,7 @@ const actions = {
   delete(d) { send({ type: 'deleteRoute', id: d.route }); afterAnswer(() => { if (routeById(d.route)) return false; $('.lane .pick')?.focus(); }); },
   move(d) { send({ type: 'moveRoute', id: d.route, by: +d.by }); },
   undo() { send({ type: 'undo' }); afterAnswer(() => { force = true; render(); force = false; }); },
+  install() { engine.send({ type: 'installUpdate' }); },
   pause() { send({ type: 'setPaused', paused: !S.config.paused }); },
   shut() { view.shut = !view.shut; render(); },
   pick(d, el) { view.picker = { what: d.what, route: d.route, q: '', i: 0, anchor: el }; render(); $('#pq').focus(); },

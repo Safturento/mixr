@@ -2,15 +2,20 @@ using System.Collections.Immutable;
 using System.Text.Json;
 using Mixr.Core;
 using Mixr.Core.Routing;
+using Mixr.Core.Updates;
 using Route = Mixr.Core.Routing.Route;
 
 namespace Mixr.Sim;
 
 internal sealed class PretendPc
 {
+    private static readonly Version Running = new(0, 1, 42);
+    private static readonly Version Next = new(0, 1, 43);
+
     private readonly ConfigEditor _editor;
     private readonly Lock _gate = new();
     private World _world;
+    private UpdateState _update = new(UpdatePhase.Current, Running);
     private bool _autostart;
     private int _seq;
 
@@ -83,6 +88,12 @@ internal sealed class PretendPc
                     mic,
                 ];
                 break;
+            case "ready":
+                Do("update", "ready", false);
+                break;
+            case "didnotinstall":
+                Do("update", "didNotInstall", false);
+                break;
             case "voicemeeter":
                 _world = _world with
                 {
@@ -100,7 +111,11 @@ internal sealed class PretendPc
     {
         lock (_gate)
         {
-            _seq = message.Seq;
+            if (message.Seq > 0)
+            {
+                _seq = message.Seq;
+            }
+
             switch (message)
             {
                 case Edit edit:
@@ -123,7 +138,7 @@ internal sealed class PretendPc
     {
         lock (_gate)
         {
-            return new StateMessage(_editor.Config, _world, Planner.Build(_editor.Config, _world), _editor.CanUndo, _autostart, _seq);
+            return new StateMessage(_editor.Config, _world, Planner.Build(_editor.Config, _world), _editor.CanUndo, _autostart, _seq, _update);
         }
     }
 
@@ -149,6 +164,21 @@ internal sealed class PretendPc
     {
         lock (_gate)
         {
+            if (action == "update")
+            {
+                _update = id switch
+                {
+                    "development" => new UpdateState(UpdatePhase.Development, UpdateState.DevelopmentVersion),
+                    "current" => new UpdateState(UpdatePhase.Current, Running),
+                    "couldNotCheck" => new UpdateState(UpdatePhase.CouldNotCheck, Running),
+                    "downloading" => new UpdateState(UpdatePhase.Downloading, Running, Next),
+                    "ready" => new UpdateState(UpdatePhase.Ready, Running, Next),
+                    "didNotInstall" => new UpdateState(UpdatePhase.DidNotInstall, Running, Next),
+                    _ => throw new ArgumentOutOfRangeException(nameof(id)),
+                };
+                return;
+            }
+
             _world = action switch
             {
                 "connect" => _world with { Outputs = Change(_world.Outputs, id, d => d with { Connected = on }), Inputs = Change(_world.Inputs, id, d => d with { Connected = on }) },

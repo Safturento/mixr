@@ -27,6 +27,9 @@ async function open(scene, { width = 1100, height = 760, colorScheme = 'light' }
       constructor(...a) {
         super(...a);
         window.simSocket = this;
+        window.sentMessages = [];
+        const send = this.send.bind(this);
+        this.send = m => { window.sentMessages.push(JSON.parse(m)); send(m); };
         this.addEventListener('message', e => { const m = JSON.parse(e.data); if (m.type === 'state') window.lastState = m; });
       }
     };
@@ -160,6 +163,54 @@ try {
   await page.getByRole('button', { name: 'Follow the Windows default instead' }).click();
   await page.waitForTimeout(150);
   await expectText('and can be put back', await page.locator('#drawer').innerText(), 'Playing on Office speakers because of the Windows default output');
+  await page.close();
+
+  page = await open('example');
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await expectText('the running version is shown', await page.locator('#drawer').innerText(), 'mixr 0.1.42');
+  await expectText('and that it is up to date', await page.locator('#drawer').innerText(), 'Up to date');
+  check('no install button while up to date', await page.getByRole('button', { name: /Install now|Try again/ }).count() === 0);
+  for (const [phase, wanted] of [
+    ['development', 'A development build. It does not update itself.'],
+    ['couldNotCheck', 'Could not check for updates. mixr tries again soon.'],
+    ['downloading', 'Downloading 0.1.43'],
+  ]) {
+    await page.sim({ sim: 'update', id: phase });
+    await expectText(`${phase} is said plainly`, await page.locator('#drawer').innerText(), wanted);
+    check(`no install button while ${phase}`, await page.getByRole('button', { name: /Install now|Try again/ }).count() === 0);
+  }
+  await page.close();
+
+  page = await open('ready');
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await expectText('a ready update is named', await page.locator('#drawer').innerText(), '0.1.43 is ready');
+  await expectText('and says when mixr installs it', await page.locator('#drawer').innerText(), 'no route has carried sound for 2 minutes');
+  await expectText('and that installing interrupts routes', await page.locator('#drawer').innerText(), 'Installing interrupts all routes for a few seconds.');
+  await page.shot('update-ready');
+  const install = page.getByRole('button', { name: 'Install now' });
+  await install.focus();
+  await page.sim({ sim: 'connect', id: 'edifier', on: false });
+  await page.sim({ sim: 'connect', id: 'edifier', on: true });
+  check('a state message keeps the focus on the button', await page.evaluate(() => document.activeElement?.dataset.act === 'install'));
+  await install.press('Enter');
+  await page.waitForTimeout(150);
+  const asked = await page.evaluate(() => window.sentMessages.filter(m => m.type === 'installUpdate'));
+  check('Install now asks the app once, without a sequence number', asked.length === 1 && asked[0].seq === undefined, JSON.stringify(asked));
+  await page.locator('.lane .sw').first().click();
+  await page.waitForTimeout(150);
+  check('and later states are not held back', (await page.locator('.lane .st').first().innerText()).includes('Off'), await page.locator('.lane .st').first().innerText());
+  await page.close();
+
+  page = await open('didnotinstall');
+  await page.getByRole('button', { name: 'Settings' }).click();
+  await expectText('an update that did not install is named', await page.locator('#drawer').innerText(), '0.1.43 did not install');
+  await expectText('and that it will not retry by itself', await page.locator('#drawer').innerText(), 'mixr will not try again by itself.');
+  await page.shot('update-failed');
+  await page.getByRole('button', { name: 'Try again' }).click();
+  await page.waitForTimeout(150);
+  check('Try again asks the app', await page.evaluate(() => window.sentMessages.some(m => m.type === 'installUpdate')));
+  await page.sim({ sim: 'update', id: 'ready' });
+  check('the button says Install now again when it is ready', await page.getByRole('button', { name: 'Install now' }).count() === 1);
   await page.close();
 
   page = await open('example', { width: 820, height: 600 });
