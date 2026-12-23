@@ -10,7 +10,8 @@ internal static class Program
     [STAThread]
     private static void Main(string[] args)
     {
-        if (Guard.TryRun(args))
+        using var quitRequested = QuitEvent.Open();
+        if (quitRequested.WaitOne(0) || Guard.TryRun(args, quitRequested))
         {
             return;
         }
@@ -36,7 +37,7 @@ internal static class Program
         }
 
         Guard.Start();
-        using var app = new TrayApp(args.SkipWhile(a => a != "--data").ElementAtOrDefault(1) ?? AppFolder.Path, engineLock, showRequested);
+        using var app = new TrayApp(args.SkipWhile(a => a != "--data").ElementAtOrDefault(1) ?? AppFolder.Path, engineLock, showRequested, quitRequested);
         if (!args.Contains("--tray"))
         {
             app.ShowWindow();

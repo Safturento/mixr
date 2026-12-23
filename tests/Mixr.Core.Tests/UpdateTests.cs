@@ -248,3 +248,18 @@ public sealed class UpdateFeedTests : IDisposable
                 : new HttpResponseMessage(HttpStatusCode.NotFound));
     }
 }
+
+public class UpdateWireTests
+{
+    [Fact]
+    public void The_window_gets_a_phase_and_plain_version_numbers()
+    {
+        var json = Wire.Write(new UpdateState(UpdatePhase.DidNotInstall, new Version(0, 1, 40), new Version(0, 1, 41)));
+
+        Assert.Equal("""{"phase":"didNotInstall","running":"0.1.40","available":"0.1.41","canInstall":true}""", json);
+    }
+
+    [Fact]
+    public void Install_now_is_a_message_from_the_window() =>
+        Assert.IsType<UiMessage.InstallUpdate>(Wire.Read("""{"type":"installUpdate"}"""));
+}

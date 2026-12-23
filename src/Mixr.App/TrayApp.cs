@@ -1,23 +1,35 @@
 using Microsoft.Win32;
 using Mixr.Core;
 using Mixr.Core.Routing;
+using Mixr.Core.Updates;
 using Mixr.Windows;
 
 namespace Mixr.App;
 
 internal sealed class TrayApp : ApplicationContext
 {
+    private static readonly TimeSpan UpdateCheckEvery = TimeSpan.FromSeconds(10);
+
     private readonly string _folder;
     private readonly Engine _engine;
     private readonly NotifyIcon _icon;
     private readonly SynchronizationContext _uiThread;
     private readonly RegisteredWaitHandle _showWait;
+    private readonly RegisteredWaitHandle _quitWait;
+    private readonly Updater _updater;
+    private readonly System.Windows.Forms.Timer _updateCheck = new() { Interval = (int)UpdateCheckEvery.TotalMilliseconds };
+    private readonly DateTime _started = DateTime.UtcNow;
+    private DateTime _lastSound;
+    private bool _sounding;
+    private Version? _autoTried;
     private MainWindow? _window;
     private StateMessage? _state;
 
-    public TrayApp(string folder, EngineLock engineLock, WaitHandle showRequested)
+    /// <param name="quitRequested">Set by setup while it replaces the program files. The app quits as if the person chose Quit.</param>
+    public TrayApp(string folder, EngineLock engineLock, WaitHandle showRequested, WaitHandle quitRequested)
     {
         _folder = folder;
+        _lastSound = _started;
         _uiThread = new WindowsFormsSynchronizationContext();
         _engine = new Engine(new EngineOptions(folder), engineLock);
         _engine.StateChanged += state => _uiThread.Post(_ => Receive(state), null);
@@ -39,8 +51,15 @@ internal sealed class TrayApp : ApplicationContext
         };
 
         _showWait = ThreadPool.RegisterWaitForSingleObject(showRequested, (_, _) => _uiThread.Post(_ => ShowWindow(), null), null, Timeout.Infinite, executeOnlyOnce: false);
+        _quitWait = ThreadPool.RegisterWaitForSingleObject(quitRequested, (_, _) => _uiThread.Post(_ => ExitThread(), null), null, Timeout.Infinite, executeOnlyOnce: true);
         SystemEvents.SessionEnded += OnSessionEnded;
         _engine.Start();
+
+        _updater = new Updater(typeof(TrayApp).Assembly.GetName().Version ?? UpdateState.DevelopmentVersion, AppFolder.Path, Updater.FeedFromEnvironment());
+        _updater.Changed += () => _uiThread.Post(_ => UpdateChanged(), null);
+        _updateCheck.Tick += (_, _) => InstallWhenFine();
+        _updateCheck.Start();
+        _updater.Start();
     }
 
     public static Icon AppIcon { get; } = Icon.ExtractAssociatedIcon(Environment.ProcessPath!)!;
@@ -49,7 +68,7 @@ internal sealed class TrayApp : ApplicationContext
     {
         if (_window is null)
         {
-            _window = new MainWindow(_engine, Path.Combine(_folder, "webview"));
+            _window = new MainWindow(_engine, InstallUpdate, Path.Combine(_folder, "webview"));
             _window.FormClosed += (_, _) => _window = null;
             _window.Show();
         }
@@ -68,6 +87,9 @@ internal sealed class TrayApp : ApplicationContext
         {
             SystemEvents.SessionEnded -= OnSessionEnded;
             _showWait.Unregister(null);
+            _quitWait.Unregister(null);
+            _updateCheck.Dispose();
+            _updater.Dispose();
             _icon.Dispose();
             _window?.Dispose();
             _engine.Dispose();
@@ -83,7 +105,54 @@ internal sealed class TrayApp : ApplicationContext
     {
         _state = state;
         _icon.Text = state.Config.Paused ? "mixr (paused)" : "mixr";
-        _window?.Send(state);
+        var sounding = state.Plan.CarriesSound;
+        if (sounding || _sounding)
+        {
+            _lastSound = DateTime.UtcNow;
+        }
+
+        _sounding = sounding;
+        Send();
+    }
+
+    /// <summary>The engine does not know about updates, so the tray adds them to what the window gets.</summary>
+    private void Send()
+    {
+        if (_state is { } state)
+        {
+            _window?.Send(state with { Update = _updater.State });
+        }
+    }
+
+    private void UpdateChanged()
+    {
+        Send();
+        InstallWhenFine();
+    }
+
+    private void InstallWhenFine()
+    {
+        var now = DateTime.UtcNow;
+        if (_sounding)
+        {
+            _lastSound = now;
+        }
+
+        var update = _updater.State;
+        if (update.Available != _autoTried
+            && UpdatePolicy.ShouldInstall(update, _window is not null, now - _lastSound, now - _started, _updater.InstallerLeftOver))
+        {
+            _autoTried = update.Available;
+            InstallUpdate();
+        }
+    }
+
+    private void InstallUpdate()
+    {
+        if (!_updater.TryInstall(windowOpen: _window is not null))
+        {
+            Log.Write("the update was not started");
+        }
     }
 
     private void FillMenu(ToolStripItemCollection items)
@@ -109,6 +178,11 @@ internal sealed class TrayApp : ApplicationContext
 
             var paused = state.Config.Paused;
             items.Add(paused ? "Resume all routes" : "Pause all routes", null, (_, _) => _engine.Send(new Edit.SetPaused(!paused)));
+        }
+
+        if (_updater.State is { CanInstall: true, Available: { } version })
+        {
+            items.Add($"Install mixr {version}", null, (_, _) => InstallUpdate());
         }
 
         items.Add("Open mixr", null, (_, _) => ShowWindow());

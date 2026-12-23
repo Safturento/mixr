@@ -7,7 +7,8 @@ using Mixr.LiveTest;
 using Mixr.Windows;
 using NAudio.CoreAudioApi;
 
-if (Guard.TryRun(args))
+using var neverQuit = new ManualResetEvent(false);
+if (Guard.TryRun(args, neverQuit))
 {
     return 0;
 }

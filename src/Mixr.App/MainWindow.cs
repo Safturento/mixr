@@ -12,12 +12,14 @@ internal sealed class MainWindow : Form
     private const string Home = $"https://{Host}/index.html";
 
     private readonly Engine _engine;
+    private readonly Action _installUpdate;
     private readonly string _browserFolder;
     private readonly WebView2 _web = new() { Dock = DockStyle.Fill };
 
-    public MainWindow(Engine engine, string browserFolder)
+    public MainWindow(Engine engine, Action installUpdate, string browserFolder)
     {
         _engine = engine;
+        _installUpdate = installUpdate;
         _browserFolder = browserFolder;
         Text = "mixr";
         Icon = TrayApp.AppIcon;
@@ -88,7 +90,15 @@ internal sealed class MainWindow : Form
     {
         try
         {
-            _engine.Send(Wire.Read(e.WebMessageAsJson));
+            var message = Wire.Read(e.WebMessageAsJson);
+            if (message is UiMessage.InstallUpdate)
+            {
+                _installUpdate();
+            }
+            else
+            {
+                _engine.Send(message);
+            }
         }
         catch (JsonException error)
         {
