@@ -14,19 +14,22 @@ For example: play Spotify on the office speakers with a 150 ms delay and on the 
 
 ## Install
 
-You need Windows 11, WSL with the .NET 10 SDK, and the [.NET 10 desktop runtime](https://dotnet.microsoft.com/download/dotnet/10.0) on Windows.
+You need Windows 11. Nothing else has to be installed first, and no administrator rights are needed.
 
-```bash
-scripts/install.sh
-```
+1. Download [mixr-setup.exe](https://github.com/Safturento/mixr/releases/latest/download/mixr-setup.exe).
+2. Open it and follow the wizard. Windows may say that it protected your PC, because the file is not signed. Choose **More info**, then **Run anyway**.
 
-This builds mixr and copies it to `%LOCALAPPDATA%\Programs\mixr`. Start `mixr.exe` there.
+The wizard asks for a folder and whether mixr starts with Windows.
 
-To remove mixr:
+### Updates
 
-1. Turn off **Start mixr with Windows** in its settings, open every app that has a route, and quit mixr from the tray. Windows can only put an app back while that app is open.
-2. Check that `%LOCALAPPDATA%\mixr\parked.json` contains `[]`. Anything else in there is an app that mixr still has to put back.
-3. Delete `%LOCALAPPDATA%\Programs\mixr` and `%LOCALAPPDATA%\mixr`.
+mixr updates itself. It looks for a new version when it starts and every hour, and downloads it in the background. It installs the update when its window is closed and no route has carried sound for two minutes. If it did not get the chance, it installs the update the next time it starts. Routes stop for a few seconds while it restarts.
+
+**Settings** shows the version and has an **Install now** button when an update is ready. If an update does not install, mixr says so there and does not try that version again by itself. `%LOCALAPPDATA%\mixr\update.log` says what went wrong.
+
+### Remove mixr
+
+Remove it in Windows settings, under **Apps**, **Installed apps**. If an app that mixr moved is closed at that moment, the uninstaller names it and offers to wait, because Windows can only put an app back while that app is open. Your routes stay in `%LOCALAPPDATA%\mixr\config.json` in case you come back. Delete that folder to remove them too.
 
 ## Use
 
@@ -54,12 +57,24 @@ A route that only adds outputs ("here and on the Windows default") does not need
 
 ## Develop
 
-`src/Mixr.Core` holds the routing rules and the delay line and runs on any system. `src/Mixr.Windows` is the audio engine, `src/Mixr.App` the window and tray icon, and `ui` the page inside the window. [docs/design.md](docs/design.md) explains how they fit together.
+`src/Mixr.Core` holds the routing rules and the delay line and runs on any system. `src/Mixr.Windows` is the audio engine, `src/Mixr.App` the window and tray icon, `ui` the page inside the window, and `installer` the setup wizard. [docs/design.md](docs/design.md) explains how they fit together.
+
+You need WSL with the .NET 10 SDK, and the [.NET 10 desktop runtime](https://dotnet.microsoft.com/download/dotnet/10.0) on Windows.
 
 | Command | What it does |
 | --- | --- |
+| `scripts/install.sh` | Builds mixr and copies it to `%LOCALAPPDATA%\Programs\mixr-dev`. This copy never updates itself. Quit an installed mixr before you start it. |
 | `dotnet test tests/Mixr.Core.Tests` | Tests the routing rules and the delay line. |
 | `dotnet run --project tools/Mixr.Sim` | Serves the UI at http://localhost:5180 with a pretend PC. Add `?scene=held` or another scene from `tools/Mixr.Sim/PretendPc.cs`. |
 | `cd tests/ui && npm install && npm test` | Drives the UI in Chrome against the simulator. |
 | `scripts/live-test.sh "Focusrite" "VoiceMeeter Input"` | Checks the engine on real devices with clicks too quiet to hear. The names are parts of an output's name and of a quiet device's name. Quit mixr first. |
 | `scripts/live-test.sh soak "Focusrite" "VoiceMeeter Input" 30` | Watches the delay between two outputs and the memory use for 30 minutes. |
+| `scripts/build-installer.ps1 -Version 0.1.0` | Builds the setup program. Run it on Windows with the .NET 10 SDK and Inno Setup 6.7. |
+
+### Releases
+
+Every pull request merged to `main` becomes a release, and installed copies pick it up within about an hour. A merge that changes only Markdown files or `docs` does not.
+
+`.github/workflows/build.yml` runs the tests, builds the setup program, and then installs, updates and removes that exact file on a clean Windows machine. It publishes only when all of that passes. Pull requests run the same checks without the release. The version is `0.1.` plus the run number of the workflow.
+
+To undo a bad release, merge a revert. Installed copies only move to a higher version, so deleting a release does not take them back.

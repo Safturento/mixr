@@ -49,6 +49,20 @@ Each lane measures its real latency with the same clock. The soak test uses that
 
 All streams use shared mode, so mixr never blocks another app from a device. When another app holds a device exclusively, mixr reports it and tries again every two seconds.
 
+## Setup and updates
+
+The setup program is the only thing that replaces mixr's files, whether a person runs the wizard or mixr starts it silently for an update.
+
+A running program cannot be replaced, and both mixr and its guard run from `mixr.exe`. Setup therefore sets the event `Local\mixr-quit`. mixr quits as if the person had chosen Quit, which puts apps back. The guard leaves after its current try, also when a closed app is still parked. Any mixr that starts while the event is set leaves at once. Setup then replaces the files, resets the event, and starts the guard and mixr again. The journal stays on disk throughout, so the new version finishes what the old one started.
+
+`Updater` reads `update.json` from the latest GitHub release and downloads `mixr-setup.exe` next to it. It starts nothing whose SHA-256 differs from the manifest. That catches a damaged or half-replaced download. It does not protect against someone who can publish releases in the repository, because the hash comes from the same place.
+
+`UpdatePolicy` decides when an update may interrupt. The rule is a closed window and two minutes without sound in any route. An installer left over from an earlier run also goes in during the first two minutes after mixr starts, because a route from a microphone never counts as silent.
+
+mixr writes the version to `updates\tried` before it starts setup, and tries each version once by itself. An update that keeps failing can therefore not restart mixr in a loop.
+
+A release that cannot start could not update itself to a fixed one. That is why the workflow lets the setup program install, start and update itself on a clean machine before it publishes.
+
 ## Where the design came from
 
 Four designs were built separately from one brief and compared on glanceability, editing, routing rules, engine design, accessibility and room to grow. The patchbay with the pure planner won. From the others it took: a named device beats the default, the guard that waits for closed apps, restoring each Windows role separately, a peak limiter, and leaving mixr itself out of the app list.
@@ -57,4 +71,6 @@ Considered and rejected:
 
 - **A virtual audio driver.** It would remove the need for a quiet device, but it needs a signed kernel driver.
 - **The first matching route wins.** It makes overrides easy, but adding a route can then silently stop another one.
+- **Velopack for setup and updates.** Its setup program has no wizard, and its MSI wizard has no documented way to add a choice such as "Start mixr with Windows". It also ends programs that run from its folder, and the guard is one.
+- **Updating at a fixed time or only after asking.** The first can cut off music, and the second leaves updates waiting.
 - **Muting the original app.** Windows captures a muted app as silence.
