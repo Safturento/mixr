@@ -27,7 +27,8 @@ New-Item -ItemType Directory -Force $OutputDir | Out-Null
 $OutputDir = (Resolve-Path $OutputDir).Path
 
 $appDir = Join-Path $env:LOCALAPPDATA 'Programs\mixr'
-$appExe = Join-Path $appDir 'mixr.exe'
+$binDir = Join-Path $appDir 'bin'
+$appExe = Join-Path $binDir 'mixr.exe'
 $dataDir = Join-Path $env:LOCALAPPDATA 'mixr'
 $runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
 $uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{EC32169C-0B91-42B9-B1F9-7CA5154FE8EA}_is1'
@@ -86,12 +87,19 @@ function Get-ExeVersion([string]$Exe) {
 
 function Stop-Mixr { Get-Process -Name mixr -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue }
 
+# Start-Process -Wait also waits for the mixr that setup leaves running.
+function Invoke-AndWait([string]$Exe, [string[]]$Arguments) {
+    $process = Start-Process -FilePath $Exe -ArgumentList $Arguments -PassThru
+    $null = $process.Handle # without this, ExitCode stays empty
+    if (-not $process.WaitForExit(180000)) { throw "$(Split-Path $Exe -Leaf) did not end within 3 minutes" }
+    return $process.ExitCode
+}
+
 function Invoke-Setup([string]$Exe, [string[]]$Extra, [string]$LogName) {
     $log = Join-Path $OutputDir $LogName
     $arguments = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', "/LOG=`"$log`"") + $Extra
     Write-Host "> $(Split-Path $Exe -Leaf) $($arguments -join ' ')"
-    $process = Start-Process -FilePath $Exe -ArgumentList $arguments -Wait -PassThru
-    return $process.ExitCode
+    return Invoke-AndWait $Exe $arguments
 }
 
 # The uninstaller copies itself to a temporary file and starts that, so the first process ends at once.
@@ -99,9 +107,9 @@ function Invoke-Uninstall([string]$LogName) {
     $log = Join-Path $OutputDir $LogName
     $arguments = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$log`"")
     Write-Host "> unins000.exe $($arguments -join ' ')"
-    $process = Start-Process -FilePath (Join-Path $appDir 'unins000.exe') -ArgumentList $arguments -Wait -PassThru
+    $code = Invoke-AndWait (Join-Path $appDir 'unins000.exe') $arguments
     Wait-Until 120 'the uninstaller to end' { -not (Get-Process | Where-Object { $_.ProcessName -match '^(unins\d+|_iu14D2N)' }) } | Out-Null
-    return $process.ExitCode
+    return $code
 }
 
 function Assert-QuitEventClear {
@@ -230,6 +238,7 @@ function Start-FeedServer([string]$Folder, [int]$Port) {
             $file = Join-Path $Folder ([System.IO.Path]::GetFileName($context.Request.Url.AbsolutePath))
             if ([System.IO.File]::Exists($file)) {
                 $bytes = [System.IO.File]::ReadAllBytes($file)
+                if ($file -like '*.json') { $context.Response.ContentType = 'application/json' }
                 $context.Response.ContentLength64 = $bytes.Length
                 $context.Response.OutputStream.Write($bytes, 0, $bytes.Length)
             }
@@ -276,15 +285,15 @@ try {
 
     Step 'Takeover of a hand-copied install without an uninstaller'
     New-Item -ItemType Directory -Force (Join-Path $appDir 'ui') | Out-Null
-    Copy-Item (Join-Path $env:windir 'System32\cmd.exe') $appExe
+    Copy-Item (Join-Path $env:windir 'System32\cmd.exe') (Join-Path $appDir 'mixr.exe')
     Set-Content (Join-Path $appDir 'Stale.dll') 'old'
     Set-Content (Join-Path $appDir 'ui\stale.html') 'old'
     New-Item -Path $runKey -Force | Out-Null
     Set-ItemProperty -Path $runKey -Name 'mixr' -Value $expectedRun
     Assert ((Invoke-Setup $SetupA @() 'takeover.log') -eq 0) 'setup A takes over the folder'
-    Assert ((Get-ExeVersion $appExe) -eq $VersionA) "mixr.exe in the old folder is now $VersionA"
-    Assert (-not (Test-Path (Join-Path $appDir 'Stale.dll'))) 'a stale dll of the old copy is gone'
-    Assert (-not (Test-Path (Join-Path $appDir 'ui\stale.html'))) 'a stale ui file of the old copy is gone'
+    Assert ((Get-ExeVersion $appExe) -eq $VersionA) "mixr.exe is $VersionA"
+    $extra = @(Get-ChildItem $appDir | Where-Object { $_.Name -ne 'bin' -and $_.Name -notlike 'unins000.*' } | ForEach-Object { $_.Name })
+    Assert ($extra.Count -eq 0) "nothing of the old copy is left (found: $($extra -join ', '))"
     Assert ((Get-RunValue 'mixr') -ieq $expectedRun) 'a reinstall keeps a Run value that was there'
     Assert ((Invoke-Uninstall 'takeover-uninstall.log') -eq 0) 'the taken-over install uninstalls'
     Assert (-not (Test-Path $appExe)) 'mixr.exe is gone after the uninstall'
@@ -293,7 +302,7 @@ try {
     Step "First install of A ($VersionA), silent"
     Assert ((Invoke-Setup $SetupA @() 'install-a.log') -eq 0) 'setup A exits with 0'
     Assert (Test-Path $appExe) 'mixr.exe is installed'
-    Assert (Test-Path (Join-Path $appDir 'ui')) 'the ui folder is installed'
+    Assert (Test-Path (Join-Path $binDir 'ui')) 'the ui folder is installed'
     Assert (Test-Path (Join-Path $appDir 'unins000.exe')) 'the uninstaller is installed'
     Assert ((Get-ExeVersion $appExe) -eq $VersionA) "mixr.exe is version $VersionA"
     $entry = Get-ItemProperty -LiteralPath $uninstallKey
@@ -330,6 +339,7 @@ try {
     Write-Host "updated after $([int]$waited.Elapsed.TotalSeconds) s"
     Assert ($waited.Elapsed.TotalSeconds -ge 90) 'the update waited for silence first (at least 90 s)'
     Assert ((Get-ExeVersion $appExe) -eq $VersionB) "mixr.exe is version $VersionB"
+    Assert (-not (Test-Path (Join-Path $appDir 'next')) -and -not (Test-Path (Join-Path $appDir 'previous'))) 'no half of the swap is left'
     $entry = Get-ItemProperty -LiteralPath $uninstallKey
     Assert ($entry.DisplayVersion -eq $VersionB) "the uninstall entry says $VersionB"
     Assert ((Get-Apps).Count -eq 1 -and (Get-Apps)[0].CommandLine -match '--tray') 'mixr runs again, in the tray'
@@ -341,6 +351,29 @@ try {
     Write-Host 'ok  a guard of the new version runs'
     Assert ((Get-RunValue 'mixr') -ieq $runAfterInstall) 'the Run value is unchanged by the update'
     Assert-QuitEventClear
+
+    Step 'An update left from an earlier run goes in before mixr starts routing'
+    Assert ((Invoke-Setup $SetupA @() 'back-to-a.log') -eq 0) 'setup A puts the older version back'
+    $updates = Join-Path $dataDir 'updates'
+    if (Test-Path $updates) { Remove-Item $updates -Recurse -Force }
+    New-Item -ItemType Directory $updates | Out-Null
+    Copy-Item $SetupB (Join-Path $updates "mixr-setup-$VersionB.exe")
+    Copy-Item (Join-Path $feedFolder 'update.json') (Join-Path $updates 'ready.json')
+    Start-Process -FilePath $appExe -ArgumentList '--tray' | Out-Null
+    Wait-Until 60 "version $VersionB right after the start" { (Get-ExeVersion $appExe) -eq $VersionB -and (Get-Apps).Count -eq 1 } | Out-Null
+    Write-Host 'ok  it went in without waiting for silence'
+
+    Step 'A setup that does nothing: mixr starts anyway and does not try again'
+    Assert ((Invoke-Setup $SetupA @() 'back-to-a-again.log') -eq 0) 'setup A puts the older version back'
+    $dud = Join-Path $updates "mixr-setup-$VersionB.exe"
+    Copy-Item (Join-Path $env:windir 'System32\where.exe') $dud -Force
+    Remove-Item (Join-Path $updates 'tried') -ErrorAction SilentlyContinue
+    Write-Utf8 (Join-Path $updates 'ready.json') ('{{"version":"{0}","sha256":"{1}"}}' -f $VersionB, (Get-FileHash -Algorithm SHA256 $dud).Hash.ToLowerInvariant())
+    Start-MixrTray
+    Assert ((Get-ExeVersion $appExe) -eq $VersionA) 'the installed version still runs'
+    Assert ((Get-Content (Join-Path $updates 'tried') -Raw).Trim() -eq $VersionB) 'the try is on record'
+    Assert ((Invoke-Setup $SetupB @('/update=tray') 'to-b.log') -eq 0) 'setup B installs over it'
+    Wait-Until 60 'mixr B in the tray' { (Get-ExeVersion $appExe) -eq $VersionB -and (Get-Apps).Count -eq 1 } | Out-Null
 
     Step 'A Run value removed before an update stays removed'
     Remove-ItemProperty -Path $runKey -Name 'mixr'
@@ -367,9 +400,8 @@ try {
     Write-Host "uninstaller exit code $code"
     Assert (Test-Path $appExe) 'mixr.exe is still installed'
     Assert (Test-Path $uninstallKey) 'the uninstall entry is still there'
-    Assert ((Get-Apps).Count -eq 0) 'mixr was stopped'
-    Wait-Until 30 'the guard that keeps watching' { @(Get-Guards | Where-Object { $_.ExecutablePath -ieq $appExe }).Count -ge 1 } | Out-Null
-    Write-Host 'ok  a guard keeps watching'
+    Wait-Until 30 'mixr and its guard to come back' { (Get-Apps).Count -eq 1 -and (Get-Guards).Count -ge 1 } | Out-Null
+    Write-Host 'ok  mixr and its guard run again'
     Assert ((Get-Content $parkedFile -Raw) -match 'mixr-test-app\.exe') 'parked.json is kept'
     Assert ($null -ne (Get-RunValue 'mixr')) 'the Run value is kept'
     Assert-QuitEventClear

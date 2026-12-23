@@ -5,6 +5,9 @@
 ; The app never copies files over itself. Setup stops mixr through the event Local\mixr-quit.
 ; While that event is set, every mixr process leaves at once, so nothing holds mixr.exe open.
 ; Whoever sets the event also resets it, on every path out of setup and uninstall.
+;
+; The program lives in {app}\bin. Setup unpacks into {app}\next and swaps the two folders when everything
+; is there, so a run that breaks off halfway leaves the old version whole.
 
 #ifndef AppVersion
   #error Pass the version: ISCC /DAppVersion=0.1.42
@@ -12,6 +15,9 @@
 #ifndef PublishDir
   #error Pass the folder with the published app: ISCC /DPublishDir=C:\path\to\publish
 #endif
+
+; Setup and uninstall share the quit event, so only one of them may run.
+#define MaintenanceMutex "mixr-setup"
 
 [Setup]
 ; The braces of a GUID are doubled: the compiler reads {{ as a literal {.
@@ -37,15 +43,17 @@ DisableWelcomePage=no
 WizardImageFile=wizard-light.png
 WizardImageFileDynamicDark=wizard-dark.png
 WizardSmallImageFile=wizard-small.png
+WizardSmallImageFileDynamicDark=wizard-small.png
 SetupIconFile=..\src\Mixr.App\mixr.ico
-UninstallDisplayIcon={app}\mixr.exe
+UninstallDisplayIcon={app}\bin\mixr.exe
 UninstallDisplayName=mixr
 ; The quit event does what Restart Manager would do, and it also tells mixr to put apps back.
 CloseApplications=no
+AllowCancelDuringInstall=no
 RestartApplications=no
 ; The task starts from the Run value, not from what the last wizard run chose.
 UsePreviousTasks=no
-SetupMutex=mixr-setup
+SetupMutex={#MaintenanceMutex}
 OutputBaseFilename=mixr-setup
 Compression=lzma2/max
 SolidCompression=yes
@@ -55,43 +63,52 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Messages]
 WinVersionTooLowError=mixr needs Windows 11.
+WelcomeLabel2=This installs [name/ver] for your Windows account. It does not need administrator rights.%n%nIf mixr is running, its routes stop for a few seconds and your apps play where they normally do.
+WizardSelectTasks=Startup
+SelectTasksDesc=Should mixr start when you sign in?
+SelectTasksLabel2=mixr then starts in the tray, without opening its window. You can change this later in its settings.
+FinishedLabel=[name] is installed. It keeps itself up to date and waits with an update until no route is playing.
 
 [Tasks]
 Name: "autostart"; Description: "Start mixr with Windows"
 
 [Files]
-Source: "{#PublishDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "{#PublishDir}\*"; DestDir: "{app}\next"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\mixr"; Filename: "{app}\mixr.exe"
+Name: "{autoprograms}\mixr"; Filename: "{app}\bin\mixr.exe"
 
 [InstallDelete]
-; Files of an older copy that this version no longer ships. They only go from a folder that holds mixr.
-Type: filesandordirs; Name: "{app}\ui"; Check: IsMixrFolder
-Type: filesandordirs; Name: "{app}\runtimes"; Check: IsMixrFolder
-Type: files; Name: "{app}\*.dll"; Check: IsMixrFolder
-Type: files; Name: "{app}\*.pdb"; Check: IsMixrFolder
-Type: files; Name: "{app}\*.json"; Check: IsMixrFolder
+; Left by a run that broke off.
+Type: filesandordirs; Name: "{app}\next"
 
 [UninstallDelete]
-Type: filesandordirs; Name: "{app}\ui"
+Type: filesandordirs; Name: "{app}\bin"
+Type: filesandordirs; Name: "{app}\next"
+Type: filesandordirs; Name: "{app}\previous"
 Type: dirifempty; Name: "{app}"
 
 [Run]
 ; An update starts mixr itself (see CurStepChanged), and it is silent, so this is for the wizard only.
-Filename: "{app}\mixr.exe"; Description: "Start mixr"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\bin\mixr.exe"; Description: "Start mixr"; Flags: nowait postinstall skipifsilent
 
 [Code]
 const
   QuitEventName = 'Local\mixr-quit';
+  RunningEventName = 'Local\mixr-show';
+  Synchronize = $00100000;
   RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
   AutostartValue = 'mixr';
   RecoveryValue = 'mixr recovery';
-  StopTimeoutMs = 30000;
+  StopTimeoutMs = 60000;
+  RetryMs = 250;
+  MoveTries = 60;
   StopStillRunning = 'mixr is still running. Quit mixr from its tray icon, then try again.';
 
 function CreateEventW(Attributes: THandle; ManualReset, InitialState: Integer; Name: String): THandle;
   external 'CreateEventW@kernel32.dll stdcall';
+function OpenEventW(Access: Cardinal; Inherit: Integer; Name: String): THandle;
+  external 'OpenEventW@kernel32.dll stdcall';
 function SetEvent(Handle: THandle): Integer;
   external 'SetEvent@kernel32.dll stdcall';
 function ResetEvent(Handle: THandle): Integer;
@@ -103,14 +120,32 @@ var
   QuitHandle: THandle;
   UpdateMode: String;      { 'tray', 'window' or '' when a person runs the wizard }
   Updating: Boolean;
-  MixrWasRunning: Boolean; { mixr.exe was open when setup first looked }
+  MixrWasRunning: Boolean; { the app, not only its guard, ran before setup asked it to quit }
   QuitAsked: Boolean;
-  MixrStopped: Boolean;    { setup told mixr to quit and mixr.exe was released }
+  MixrStopped: Boolean;    { no mixr process holds its file any more }
   InstallDone: Boolean;
+  RemovalStarted: Boolean;
 
-function IsMixrFolder: Boolean;
+function MixrExe: String;
 begin
-  Result := FileExists(ExpandConstant('{app}\mixr.exe'));
+  Result := ExpandConstant('{app}\bin\mixr.exe');
+end;
+
+{ scripts/install.sh used to copy mixr straight into this folder. }
+function OldMixrExe: String;
+begin
+  Result := ExpandConstant('{app}\mixr.exe');
+end;
+
+{ The app keeps this event for as long as it runs. The guard does not have it. }
+function IsAppRunning: Boolean;
+var
+  Handle: THandle;
+begin
+  Handle := OpenEventW(Synchronize, 0, RunningEventName);
+  Result := Handle <> 0;
+  if Result then
+    CloseHandle(Handle);
 end;
 
 { A running exe cannot be opened for writing. Appending nothing leaves the file as it is. }
@@ -142,25 +177,25 @@ begin
 end;
 
 { An old copy knows no event and stays locked. Then nothing is changed and the event is reset. }
-function StopMixr(const ExePath: String): Boolean;
+function StopMixr: Boolean;
 var
   Waited: Integer;
 begin
-  MixrWasRunning := IsLocked(ExePath);
+  MixrWasRunning := IsAppRunning;
   QuitAsked := True;
   SetQuitEvent;
   Waited := 0;
-  while IsLocked(ExePath) and (Waited < StopTimeoutMs) do
+  while (IsLocked(MixrExe) or IsLocked(OldMixrExe)) and (Waited < StopTimeoutMs) do
   begin
-    Sleep(250);
-    Waited := Waited + 250;
+    Sleep(RetryMs);
+    Waited := Waited + RetryMs;
   end;
-  Result := not IsLocked(ExePath);
+  Result := not (IsLocked(MixrExe) or IsLocked(OldMixrExe));
   if Result then
     MixrStopped := True
   else
   begin
-    Log('mixr.exe is still locked after 30 s.');
+    Log('mixr.exe is still locked.');
     ClearQuitEvent;
   end;
 end;
@@ -169,7 +204,7 @@ procedure StartMixr(const Parameters: String; const ShowCmd: Integer);
 var
   ResultCode: Integer;
 begin
-  if not Exec(ExpandConstant('{app}\mixr.exe'), Parameters, ExpandConstant('{app}'), ShowCmd, ewNoWait, ResultCode) then
+  if not Exec(MixrExe, Parameters, ExpandConstant('{app}'), ShowCmd, ewNoWait, ResultCode) then
     Log('mixr.exe could not be started: ' + SysErrorMessage(ResultCode));
 end;
 
@@ -183,7 +218,7 @@ end;
 { A first install starts checked. A reinstall follows the Run value, which the app's Settings own. }
 procedure InitializeWizard;
 begin
-  if FileExists(AddBackslash(WizardDirValue) + 'mixr.exe') then
+  if FileExists(AddBackslash(WizardDirValue) + 'bin\mixr.exe') or FileExists(AddBackslash(WizardDirValue) + 'mixr.exe') then
   begin
     if RegValueExists(HKCU, RunKey, AutostartValue) then
       WizardSelectTasks('autostart')
@@ -195,14 +230,64 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
-  if not StopMixr(ExpandConstant('{app}\mixr.exe')) then
+  if not StopMixr then
     Result := StopStillRunning;
+end;
+
+{ Programs that scan or show a folder can hold it for a moment. }
+function MoveFolder(const Source, Target: String): Boolean;
+var
+  Tries: Integer;
+begin
+  Result := RenameFile(Source, Target);
+  Tries := 1;
+  while (not Result) and (Tries < MoveTries) do
+  begin
+    Sleep(RetryMs);
+    Result := RenameFile(Source, Target);
+    Tries := Tries + 1;
+  end;
+end;
+
+{ Puts the unpacked version in place. When that fails, the old one is back where it was. }
+function SwapIn: Boolean;
+var
+  Bin, Next, Previous: String;
+begin
+  Bin := ExpandConstant('{app}\bin');
+  Next := ExpandConstant('{app}\next');
+  Previous := ExpandConstant('{app}\previous');
+  DelTree(Previous, True, True, True);
+  Result := (not DirExists(Bin)) or MoveFolder(Bin, Previous);
+  if Result then
+  begin
+    Result := MoveFolder(Next, Bin);
+    if not Result and DirExists(Previous) then
+      MoveFolder(Previous, Bin);
+  end;
+  if Result then
+    DelTree(Previous, True, True, True);
+end;
+
+procedure RemoveOldCopy;
+var
+  App: String;
+begin
+  if not FileExists(OldMixrExe) then
+    Exit;
+  App := ExpandConstant('{app}\');
+  DelTree(App + 'ui', True, True, True);
+  DelTree(App + 'runtimes', True, True, True);
+  DelTree(App + 'mixr.*', False, True, False);
+  DelTree(App + '*.dll', False, True, False);
+  DelTree(App + '*.pdb', False, True, False);
+  DelTree(App + '*.xml', False, True, False);
 end;
 
 procedure WriteAutostart;
 begin
   if WizardIsTaskSelected('autostart') then
-    RegWriteStringValue(HKCU, RunKey, AutostartValue, '"' + ExpandConstant('{app}\mixr.exe') + '" --tray')
+    RegWriteStringValue(HKCU, RunKey, AutostartValue, '"' + MixrExe + '" --tray')
   else
     RegDeleteValue(HKCU, RunKey, AutostartValue);
 end;
@@ -211,9 +296,17 @@ procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
   begin
-    InstallDone := True;
+    InstallDone := SwapIn;
+    if not InstallDone then
+    begin
+      Log('The new version could not be moved into place.');
+      Exit;
+    end;
+    RemoveOldCopy;
     if not Updating then
       WriteAutostart;
+    if RegValueExists(HKCU, RunKey, RecoveryValue) then
+      RegWriteStringValue(HKCU, RunKey, RecoveryValue, '"' + MixrExe + '" --guard');
     ClearQuitEvent;
     { The guard leaves at once when nothing is parked. Otherwise it puts apps back when they open. }
     StartMixr('--guard', SW_HIDE);
@@ -225,6 +318,26 @@ begin
         StartMixr('--tray', SW_SHOWNORMAL);
     end;
   end;
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if (CurPageID = wpFinished) and not InstallDone then
+  begin
+    WizardForm.FinishedHeadingLabel.Caption := 'mixr was not installed';
+    WizardForm.FinishedLabel.Caption := 'Another program is using the mixr folder. Close it, then run this setup again.';
+    WizardForm.RunList.Visible := False;
+    if WizardForm.RunList.Items.Count > 0 then
+      WizardForm.RunList.Checked[0] := False;
+  end;
+end;
+
+function GetCustomSetupExitCode: Integer;
+begin
+  if InstallDone then
+    Result := 0
+  else
+    Result := 1;
 end;
 
 { Every way out of setup comes through here, so this is where a failed or cancelled run is put right. }
@@ -256,7 +369,17 @@ begin
     Result := Result + 1;
 end;
 
-{ The apps in the journal, one per line and indented. Empty when the journal has no entries. }
+{ Anything but a missing file or an empty list counts as entries, also a file that cannot be read. }
+function JournalIsEmpty: Boolean;
+var
+  Raw: AnsiString;
+begin
+  Result := not FileExists(ParkedFile);
+  if not Result and LoadStringFromFile(ParkedFile, Raw) then
+    Result := Trim(String(Raw)) = '[]';
+end;
+
+{ The apps in the journal, one per line and indented. }
 function ParkedAppNames: String;
 var
   Raw: AnsiString;
@@ -300,19 +423,28 @@ var
   Names, Question: String;
   Answer: Integer;
 begin
-  Result := True;
+  Result := False;
+  if CheckForMutexes('{#MaintenanceMutex}') then
+  begin
+    SuppressibleMsgBox('mixr setup is running. Wait until it is done, then try again.', mbError, MB_OK, IDOK);
+    Exit;
+  end;
+  CreateMutex('{#MaintenanceMutex}');
+
   { Quitting puts back the apps that are open. }
-  if not StopMixr(ExpandConstant('{app}\mixr.exe')) then
+  if not StopMixr then
   begin
     SuppressibleMsgBox(StopStillRunning, mbError, MB_OK, IDOK);
-    Result := False;
     Exit;
   end;
 
-  Names := ParkedAppNames;
-  if Names = '' then
+  Result := JournalIsEmpty;
+  if Result then
     Exit;
 
+  Names := ParkedAppNames;
+  if Names = '' then
+    Names := '  (mixr could not read which)' + #13#10;
   Question :=
     'These apps are closed, and Windows still sends their sound to a silent device:' + #13#10#13#10 +
     Names + #13#10 +
@@ -324,19 +456,17 @@ begin
   else
     Answer := MsgBox(Question, mbConfirmation, MB_YESNO or MB_DEFBUTTON2);
 
-  if Answer <> IDYES then
-  begin
+  Result := Answer = IDYES;
+  if not Result then
     Log('Uninstall stopped: the journal still has entries.');
-    ClearQuitEvent;
-    StartMixr('--guard', SW_HIDE);
-    Result := False;
-  end;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Data: String;
 begin
+  if CurUninstallStep = usUninstall then
+    RemovalStarted := True;
   if CurUninstallStep = usPostUninstall then
   begin
     RegDeleteValue(HKCU, RunKey, AutostartValue);
@@ -349,7 +479,7 @@ begin
     DeleteFile(Data + '\mixr.log.old');
     DeleteFile(Data + '\update.log');
     DeleteFile(Data + '\engine.lock');
-    if ParkedAppNames = '' then
+    if JournalIsEmpty then
     begin
       DeleteFile(Data + '\parked.json');
       DeleteFile(Data + '\parked.json.new');
@@ -359,7 +489,15 @@ begin
   end;
 end;
 
+{ Windows asks "are you sure" after InitializeUninstall, so mixr is already stopped when the person says no. }
 procedure DeinitializeUninstall;
 begin
   ClearQuitEvent;
+  if QuitAsked and not RemovalStarted then
+  begin
+    if MixrStopped and MixrWasRunning then
+      StartMixr('--tray', SW_SHOWNORMAL)
+    else
+      StartMixr('--guard', SW_HIDE);
+  end;
 end;
