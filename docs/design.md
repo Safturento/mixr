@@ -43,7 +43,9 @@ Audio arrives in packets of 10 ms. The fill therefore also counts the time since
 
 A device that always asks for large blocks gets extra fill. One late block does not, because a larger fill is a longer delay.
 
-Each lane also measures its real latency with the clock of the output. The soak test uses that number. Listening is less exact, because Windows mixes a recorded process in 10 ms steps. On the development PC the delay between two outputs stayed within 6 ms of the chosen one. [followups.md](followups.md) has an idea for making that tighter.
+The device itself also holds some sound, and that amount moves by up to 10 ms over several minutes. `OutputQueue` follows it with the clock of the output, and the lane holds more when the device holds less. Ordinary outputs share one reference, so two outputs with the same delay are heard together.
+
+Each lane measures its real latency with the same clock. The soak test uses that number. Listening is less exact, because Windows mixes a recorded process in 10 ms steps.
 
 All streams use shared mode, so mixr never blocks another app from a device. When another app holds a device exclusively, mixr reports it and tries again every two seconds.
 

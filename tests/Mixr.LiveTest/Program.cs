@@ -166,7 +166,7 @@ static int Soak(string outputName, string quietName, int minutes)
         }
     }
 
-    var steady = gaps.All(g => Math.Abs(g - 150) < 10);
+    var steady = gaps.Max() - gaps.Min() < 10 && gaps.All(g => Math.Abs(g - 150) < 10);
     Console.WriteLine($"{(steady ? "PASS" : "FAIL")}  the gap stayed between {gaps.Min():F1} and {gaps.Max():F1} ms");
     clicker.StandardInput.Close();
     clicker.WaitForExit();

@@ -130,6 +130,29 @@ public class LaneTests
         Assert.InRange(delays.Max() - delays.Min(), 0, 1.5);
     }
 
+    [Fact]
+    public void Sound_is_heard_at_a_steady_time_when_the_output_holds_more_or_less()
+    {
+        var clock = new ManualClock();
+        var lane = new Lane(0, 1, clock);
+        var mix = new float[Block * 2];
+        var heardAfter = new List<double>();
+        for (var block = 0; block < 100 * 300; block++)
+        {
+            clock.Milliseconds = block * 10;
+            lane.Write(Constant(Block, block / 100_000f));
+            var shortByMs = 10.0 * (block % 10_000) / 10_000;
+            Array.Clear(mix);
+            lane.MixInto(mix, (int)(shortByMs * Lane.SampleRate / 1000));
+            if (block > 100 * 60 && block % 10_000 > 3_000)
+            {
+                heardAfter.Add(lane.BufferedMs - shortByMs);
+            }
+        }
+
+        Assert.InRange(heardAfter.Max() - heardAfter.Min(), 0, 1.5);
+    }
+
     [Theory]
     [InlineData(1_440)]
     [InlineData(1_920)]

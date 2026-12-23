@@ -32,10 +32,9 @@ internal sealed class RenderStream(string deviceId) : AudioThread($"output {devi
         client.SetEventHandle(wakeHandle);
         var render = client.AudioRenderClient;
         var capacity = client.BufferSize;
-        var clock = client.AudioClockClient;
-        var ticksPerSecond = (double)clock.Frequency;
-        Fill(render, capacity);
-        long sent = capacity;
+        var queue = new OutputQueue(client.AudioClockClient);
+        Fill(render, capacity, null);
+        queue.Sent(capacity);
         client.Start();
 
         while (waitForAudio())
@@ -43,13 +42,9 @@ internal sealed class RenderStream(string deviceId) : AudioThread($"output {devi
             var free = capacity - client.CurrentPadding;
             if (free > 0)
             {
-                Fill(render, free);
-                sent += free;
-                if (clock.GetPosition(out var played, out var at))
-                {
-                    var queuedMs = ((double)sent / Lane.SampleRate * 1000) - (played / ticksPerSecond * 1000);
-                    MeasureLatency((at / 10_000.0) + queuedMs, free);
-                }
+                Fill(render, free, queue.ShortBy());
+                queue.Sent(free);
+                MeasureLatency(queue.HeardAtMs, free);
             }
         }
 
@@ -64,13 +59,17 @@ internal sealed class RenderStream(string deviceId) : AudioThread($"output {devi
         }
     }
 
-    private unsafe void Fill(AudioRenderClient render, int frames)
+    /// <param name="shortBy">Null while the clock of the output has not started. The lanes wait for it.</param>
+    private unsafe void Fill(AudioRenderClient render, int frames, int? shortBy)
     {
         var mix = new Span<float>((void*)render.GetBuffer(frames), frames * Lane.Channels);
         mix.Clear();
-        foreach (var lane in _lanes)
+        if (shortBy is { } missing)
         {
-            lane.MixInto(mix);
+            foreach (var lane in _lanes)
+            {
+                lane.MixInto(mix, missing);
+            }
         }
 
         Limiter.Apply(mix);

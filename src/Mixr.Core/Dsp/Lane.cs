@@ -76,7 +76,7 @@ public sealed class Lane
     /// <summary>Tells the lane when the frame it hands out next will be heard, on the clock's time line.</summary>
     public void MeasureLatency(double heardAtMs, int frames)
     {
-        if (!_flowing)
+        if (!_flowing || heardAtMs == 0)
         {
             return;
         }
@@ -111,12 +111,15 @@ public sealed class Lane
     }
 
     /// <summary>Adds this lane's next samples to an interleaved stereo mix.</summary>
-    public void MixInto(Span<float> mix)
+    /// <param name="outputShortBy">
+    /// Frames the output holds less than it usually does. The lane then holds more, so the sound is heard at the same time.
+    /// </param>
+    public void MixInto(Span<float> mix, int outputShortBy = 0)
     {
         var frames = mix.Length / Channels;
         var target = Volatile.Read(ref _targetFrames) + RoomForBlocks(frames);
         var written = Volatile.Read(ref _written);
-        var arrived = written + FramesSinceLastPacket();
+        var arrived = written + FramesSinceLastPacket() - outputShortBy;
         var fill = arrived - _read;
         var moved = target != _appliedTarget;
         _appliedTarget = target;
