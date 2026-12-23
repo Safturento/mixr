@@ -256,9 +256,10 @@ begin
   end;
 end;
 
+{ A silent run also "clicks" Next. It gets its answer from PrepareToInstall, without a message box. }
 function NextButtonClick(CurPageID: Integer): Boolean;
 begin
-  Result := (CurPageID <> wpSelectDir) or IsFolderForMixr(WizardDirValue);
+  Result := WizardSilent or (CurPageID <> wpSelectDir) or IsFolderForMixr(WizardDirValue);
   if not Result then
     MsgBox(FolderInUse, mbError, MB_OK);
 end;
