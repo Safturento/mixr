@@ -96,7 +96,6 @@ public class LaneTests
     [Fact]
     public void Delay_does_not_move_when_packets_slide_past_the_output()
     {
-        // The source clock runs 0.01 % fast, as real devices do, so its packets cross the output's blocks every 100 seconds.
         var clock = new ManualClock();
         var lane = new Lane(0, 1, clock);
         var mix = new float[Block * 2];
@@ -124,7 +123,6 @@ public class LaneTests
             lane.MixInto(mix);
             if (block > 100 * 60)
             {
-                // The signal is its own send time, so the difference with now is the delay.
                 delays.Add(now - (mix[0] * 100_000.0));
             }
         }

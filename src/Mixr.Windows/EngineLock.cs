@@ -9,7 +9,6 @@ public sealed class EngineLock : IDisposable
 
     private EngineLock(FileStream file) => _file = file;
 
-    /// <param name="patience">How long to keep trying. A guard holds the lock for a moment each second.</param>
     /// <returns>Null while another process holds the lock.</returns>
     public static EngineLock? TryTake(TimeSpan patience = default)
     {

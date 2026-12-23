@@ -3,7 +3,6 @@ using System.Text.RegularExpressions;
 
 namespace Mixr.Core.Routing;
 
-/// <summary>An audio endpoint as Windows lists it, before mixr matches it to the config.</summary>
 /// <param name="SysName">Such as "Microphone (6- ATR2500x-USB Microphone)".</param>
 /// <param name="Hardware">The part in brackets: "6- ATR2500x-USB Microphone".</param>
 public sealed record Endpoint(string Id, Flow Flow, string SysName, string Hardware, bool Active, bool Held, bool Bluetooth);
@@ -16,7 +15,6 @@ public static partial class DeviceNames
     /// <summary>Drops the "6- " Windows adds when a device moves to another port.</summary>
     public static string Plain(string name) => PortPrefix().Replace(name, "");
 
-    /// <summary>Turns the Windows list into devices with stable keys, and updates known devices that got a new id.</summary>
     public static (ImmutableArray<Device> Outputs, ImmutableArray<Device> Inputs, ImmutableArray<KnownDevice> Known) Identify(
         IReadOnlyList<Endpoint> endpoints, ImmutableArray<KnownDevice> known)
     {
@@ -28,7 +26,6 @@ public static partial class DeviceNames
             var device = known[i];
             if (!present.Contains(device.EndpointId))
             {
-                // Two devices with the same name are not guessed between: the device stays missing.
                 var twins = known.Count(k => k.Flow == device.Flow && k.PlainName == device.PlainName && !present.Contains(k.EndpointId));
                 var matches = endpoints
                     .Where(e => e.Flow == device.Flow && Plain(e.SysName) == device.PlainName && updated.All(k => k.EndpointId != e.Id))
@@ -42,8 +39,6 @@ public static partial class DeviceNames
             keys.TryAdd(device.EndpointId, device.Key);
         }
 
-        // The first id of a device doubles as its key. When that device moved on to a new id and the old one
-        // shows up again, the old one needs a key of its own.
         foreach (var endpoint in endpoints.Where(e => !keys.ContainsKey(e.Id)))
         {
             var key = endpoint.Id;

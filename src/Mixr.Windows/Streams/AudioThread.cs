@@ -2,10 +2,6 @@ using System.Runtime.InteropServices;
 
 namespace Mixr.Windows.Streams;
 
-/// <summary>
-/// Runs one WASAPI stream on its own high-priority thread. A stream never restarts itself: it runs
-/// until stopped, or until Windows takes the device away, and then <see cref="Error"/> says why.
-/// </summary>
 internal abstract class AudioThread : IDisposable
 {
     private static readonly TimeSpan OpenTimeout = TimeSpan.FromSeconds(5);
@@ -21,13 +17,10 @@ internal abstract class AudioThread : IDisposable
         _thread = new Thread(Run) { IsBackground = true, Name = name };
     }
 
-    /// <summary>Raised on the audio thread when the stream ends by itself.</summary>
     public event Action? Failed;
 
-    /// <summary>The HRESULT that ended the stream, or null while it is healthy.</summary>
     public int? Error { get; private set; }
 
-    /// <summary>Starts the stream and waits until audio flows. Returns false when the device refused.</summary>
     public bool Open()
     {
         _thread.Start();
@@ -43,7 +36,6 @@ internal abstract class AudioThread : IDisposable
     {
         _stopping = true;
         _wake.Set();
-        // A thread still stuck in opening ends by itself once Windows answers.
         if (_thread.IsAlive && _opened.IsSet)
         {
             _thread.Join(StopTimeout);
@@ -52,7 +44,6 @@ internal abstract class AudioThread : IDisposable
         GC.SuppressFinalize(this);
     }
 
-    /// <summary>Opens the device, then moves audio each time <paramref name="waitForAudio"/> returns true.</summary>
     protected abstract void Pump(nint wakeHandle, Func<bool> waitForAudio);
 
     private void Run()
@@ -65,8 +56,8 @@ internal abstract class AudioThread : IDisposable
         }
         catch (Exception e)
         {
-            // Every failure here is Windows refusing or removing a device. The engine reads the code and replans.
             Error = _stopping ? null : e.HResult;
+            Log.Write($"{Thread.CurrentThread.Name} ended: {e.GetType().Name} {e.Message}");
         }
         finally
         {

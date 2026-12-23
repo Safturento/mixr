@@ -2,7 +2,6 @@ using Microsoft.Win32;
 
 namespace Mixr.Windows;
 
-/// <summary>What Windows starts when the user signs in, through the current user's Run key.</summary>
 internal static class Autostart
 {
     private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -20,7 +19,6 @@ internal static class Autostart
 
     public static void Set(bool on) => Set(App, on ? "--tray" : null);
 
-    /// <summary>Starts the guard at sign-in, so an app that is still on the quiet device after a restart gets put back.</summary>
     public static void SetRecovery(bool on) => Set(Recovery, on ? Guard.Argument : null);
 
     private static void Set(string name, string? arguments)

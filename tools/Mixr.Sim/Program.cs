@@ -5,8 +5,7 @@ using Microsoft.Extensions.FileProviders;
 using Mixr.Core;
 using Mixr.Sim;
 
-// Serves the real UI with the real planner and a pretend Windows, so the UI can be worked on and tested
-// without audio devices. Usage: dotnet run --project tools/Mixr.Sim [scene], then open http://localhost:5180
+// Usage: dotnet run --project tools/Mixr.Sim [scene], then open http://localhost:5180
 var ui = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "../../../../../ui"));
 var builder = WebApplication.CreateSlimBuilder();
 builder.WebHost.UseUrls("http://localhost:5180");
@@ -58,7 +57,6 @@ app.Map("/engine", async context =>
         }
         catch (WebSocketException)
         {
-            // The page was closed.
         }
         finally
         {

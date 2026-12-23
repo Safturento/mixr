@@ -2,7 +2,6 @@ using System.Collections.Immutable;
 
 namespace Mixr.Core.Routing;
 
-/// <summary>What Windows reports right now.</summary>
 /// <param name="QuietBlocker">Why the quiet device would be audible, such as Voicemeeter running. Null when it is safe.</param>
 public sealed record World(
     ImmutableArray<Device> Outputs,
@@ -45,7 +44,6 @@ public sealed record Device(
 /// <param name="Muted">Muted or at zero in the Windows mixer. Its capture is silent too.</param>
 /// <param name="OwnOutput">The output chosen for this app in Windows settings, or null when it follows the default.</param>
 /// <param name="Roots">The top process of each running copy. Capturing one includes its child processes.</param>
-/// <param name="Refusal">What Windows just refused to let mixr do with this app.</param>
 public sealed record App(
     string Id,
     string Name,

@@ -3,10 +3,8 @@ using System.Runtime.InteropServices;
 
 namespace Mixr.Windows;
 
-/// <param name="App">File name in lower case, such as "spotify.exe".</param>
 internal sealed record ProcessEntry(uint Id, uint Parent, string App);
 
-/// <summary>One look at every running process.</summary>
 internal sealed class Processes
 {
     private const uint SnapshotProcesses = 2;
@@ -43,11 +41,9 @@ internal sealed class Processes
 
     public IEnumerable<uint> Running(string app) => _byId.Values.Where(p => p.App == app).Select(p => p.Id);
 
-    /// <summary>The top process of each running copy of an app. Its process tree holds all of that copy's sound.</summary>
     public IEnumerable<uint> Roots(string app) =>
         _byId.Values.Where(p => p.App == app && AppOf(p.Parent) != app).Select(p => p.Id).Order();
 
-    /// <summary>The app's own name from its file, such as "Google Chrome".</summary>
     public static string DisplayName(uint id, string app)
     {
         var fallback = Path.GetFileNameWithoutExtension(app);
@@ -67,7 +63,6 @@ internal sealed class Processes
         }
     }
 
-    /// <summary>The program file, or null when the process has ended.</summary>
     public static string? PathOf(uint id)
     {
         var process = OpenProcess(QueryLimitedInformation, false, id);

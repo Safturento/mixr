@@ -6,7 +6,6 @@ using NAudio.CoreAudioApi.Interfaces;
 
 namespace Mixr.Windows;
 
-/// <summary>Builds a <see cref="World"/> from what Windows reports. Used by one thread only.</summary>
 internal sealed class WindowsReader : IDisposable
 {
     private static readonly PropertyKey EnumeratorName = new(new Guid("a45c254e-df1c-4efd-8020-67d146a850e0"), 24);
@@ -26,7 +25,6 @@ internal sealed class WindowsReader : IDisposable
     private string? _defaultOutput;
     private string? _defaultInput;
 
-    /// <param name="refuseAudibleQuietDevice">Off only in tests, which use tones too quiet to hear.</param>
     public WindowsReader(bool refuseAudibleQuietDevice)
     {
         _refuseAudibleQuietDevice = refuseAudibleQuietDevice;
@@ -35,7 +33,6 @@ internal sealed class WindowsReader : IDisposable
 
     public Processes Processes { get; private set; } = Processes.Snapshot();
 
-    /// <summary>Reads the device list again. Slower than <see cref="Read"/>, so only after Windows reports a change.</summary>
     public void RefreshDevices()
     {
         var endpoints = new List<Endpoint>();
@@ -73,10 +70,8 @@ internal sealed class WindowsReader : IDisposable
         }
     }
 
-    /// <summary>Remembers that a device refused to open, so the next plan works around it.</summary>
     public void MarkFault(string endpointId, int code) => _faults[endpointId] = new Fault(code, DateTime.UtcNow);
 
-    /// <summary>Remembers that Windows would not hand over an app, so the next plans work around it for a while.</summary>
     public void MarkRefused(string app, Refusal what)
     {
         Log.Write($"Windows refused: {what} {app}");
@@ -108,7 +103,6 @@ internal sealed class WindowsReader : IDisposable
         return (world with { QuietBlocker = FindQuietBlocker(world, config) }, known);
     }
 
-    /// <summary>Loudness of every app and active device right now.</summary>
     public (Dictionary<string, float> Apps, Dictionary<string, float> Endpoints) ReadMeters()
     {
         var apps = new Dictionary<string, float>();
@@ -124,7 +118,6 @@ internal sealed class WindowsReader : IDisposable
     public IReadOnlyList<uint> ProcessesOf(string app) =>
         [.. AudioProcessesOf(app).Union(Processes.Running(app))];
 
-    /// <summary>The app's processes that have opened audio.</summary>
     public IReadOnlyList<uint> AudioProcessesOf(string app) =>
         [.. _sessions.Where(s => s.App == app).Select(s => s.Process).Distinct()];
 
@@ -168,7 +161,6 @@ internal sealed class WindowsReader : IDisposable
         }
     }
 
-    /// <summary>Opens and closes the device without playing anything.</summary>
     private static int Probe(MMDevice device)
     {
         try
@@ -220,7 +212,6 @@ internal sealed class WindowsReader : IDisposable
             }
         }
 
-        // An app in a route is watched before it first plays, so its opening second is routed too.
         var routed = config.Routes.SelectMany(r => r.Sources).Where(s => s.Kind == SourceKind.App).Select(s => s.Id);
         foreach (var id in _seen.Keys.Union(routed).Order(StringComparer.Ordinal))
         {

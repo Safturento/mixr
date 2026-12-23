@@ -6,9 +6,6 @@ namespace Mixr.Core.Dsp;
 /// <see cref="MixInto"/>.
 /// </summary>
 /// <remarks>
-/// The amount buffered is the latency, so holding the fill at a target gives both the requested
-/// delay and drift correction. The render side reads slightly faster or slower than real time to
-/// steer the fill back to its target.
 /// Audio arrives in packets of about 10 ms. The fill also counts the part of the next packet that has
 /// passed since the last one. Without that, the delay would jump by a packet whenever the two devices'
 /// clocks slide past each other.
@@ -67,7 +64,6 @@ public sealed class Lane
         set => Volatile.Write(ref _gain, value);
     }
 
-    /// <summary>Current read speed relative to real time. 1 means the two clocks agree.</summary>
     public double Ratio { get; private set; } = 1;
 
     public double BufferedMs => (Volatile.Read(ref _written) - Volatile.Read(ref _read)) * 1000.0 / SampleRate;
@@ -150,7 +146,7 @@ public sealed class Lane
 
         if (written - _read < (long)Math.Ceiling(frames * Ratio) + LookaheadFrames + 1)
         {
-            // The last few frames fade out here. Left in the ring, they would open the next sound.
+            // Left in the ring, these last frames would open the next sound.
             FadeOut(mix, frames, written - _read);
             Volatile.Write(ref _read, written);
             _flowing = false;
@@ -164,8 +160,8 @@ public sealed class Lane
         (long)(Math.Min(_clock.GetElapsedTime(Volatile.Read(ref _writtenAt)).TotalSeconds, MaxPacketSeconds) * SampleRate);
 
     /// <summary>
-    /// Extra fill for a device that always asks for more at once than the safety margin can cover. It goes by the
-    /// smallest of recent blocks, because one late block is followed by normal ones and must not move the delay.
+    /// Extra fill for a device that always asks for more than the safety margin covers. It goes by the smallest of
+    /// recent blocks, because one late block must not move the delay.
     /// </summary>
     private int RoomForBlocks(int frames)
     {
@@ -197,7 +193,7 @@ public sealed class Lane
             var level = _appliedGain * (1 - ((float)i / length));
             for (var channel = 0; channel < Channels; channel++)
             {
-                mix[(i * Channels) + channel] += level * Interpolate(_read + i, (float)_fraction, channel);
+                mix[(i * Channels) + channel] += level * CatmullRom(_read + i, (float)_fraction, channel);
             }
         }
     }
@@ -227,7 +223,7 @@ public sealed class Lane
 
             for (var channel = 0; channel < Channels; channel++)
             {
-                mix[(i * Channels) + channel] += level * Interpolate(read, (float)fraction, channel);
+                mix[(i * Channels) + channel] += level * CatmullRom(read, (float)fraction, channel);
             }
 
             fraction += Ratio;
@@ -240,8 +236,7 @@ public sealed class Lane
         Volatile.Write(ref _read, read);
     }
 
-    /// <summary>Catmull-Rom interpolation between frame+1 and frame+2.</summary>
-    private float Interpolate(long frame, float t, int channel)
+    private float CatmullRom(long frame, float t, int channel)
     {
         var a = At(frame, channel);
         var b = At(frame + 1, channel);

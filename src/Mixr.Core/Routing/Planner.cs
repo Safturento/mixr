@@ -2,7 +2,6 @@ using System.Collections.Immutable;
 
 namespace Mixr.Core.Routing;
 
-/// <summary>Decides all routing. The same config and world always give the same plan.</summary>
 public static class Planner
 {
     public static Plan Build(Config config, World world)
@@ -71,10 +70,6 @@ public static class Planner
         _ => world.Output(source.Id) is { Connected: true, Held: false },
     };
 
-    /// <summary>
-    /// Gives each source and device pair to one connection. Higher routes go first. Inside a route a
-    /// device picked by name goes before the Windows default, because its level and delay were set for it.
-    /// </summary>
     private static void Claim(World world, List<Connection> connections, bool quietReady)
     {
         var claims = new Dictionary<(string Source, string Device), int>();
@@ -124,7 +119,6 @@ public static class Planner
         }
     }
 
-    /// <summary>Why mixr cannot take this app's sound at all. Such a connection claims no device, so a lower route can still use it.</summary>
     private static ConnectionStatus? Obstacle(World world, Connection connection, bool quietReady)
     {
         if (connection.Source.Kind != SourceKind.App)
@@ -140,7 +134,6 @@ public static class Planner
         };
     }
 
-    /// <summary>The output whose sound this source carries, if it carries one.</summary>
     private static string? HeardDevice(World world, ResolvedSource source) => source.Kind switch
     {
         SourceKind.Playback => source.Id,
@@ -154,11 +147,9 @@ public static class Planner
         && quiet.Id != world.DefaultOut
         && !connections.Any(c => c.Status != ConnectionStatus.Inactive && (c.Device == quiet.Id || HeardDevice(world, c.Source) == quiet.Id));
 
-    /// <summary>An app leaves its own output only when mixr has somewhere working to play it.</summary>
     private static HashSet<string> ChooseParked(List<Connection> connections) =>
         [.. connections.Where(c => c.Only && c.Present && Winner(connections, c).Status == ConnectionStatus.Ok).Select(c => c.Source.Id!)];
 
-    /// <summary>The connection that decides how this source plays on this device.</summary>
     private static Connection Winner(List<Connection> connections, Connection connection) =>
         connection.CoveredBy is { } winner ? connections[winner] : connection;
 
@@ -211,7 +202,6 @@ public static class Planner
             _ => HeardDevice(world, c.Source) is not { } heard || loud.Contains(heard),
         };
 
-        // Copies of a device can feed further copies. Feeds never form a cycle, so this settles.
         while (ok.Where(Sounds).Any(c => loud.Add(c.Device!)))
         {
         }
@@ -270,12 +260,10 @@ public static class Planner
         ];
     }
 
-    /// <summary>Which outputs are copied into which others.</summary>
     private sealed class Feeds
     {
         private readonly Dictionary<string, HashSet<string>> _next = [];
 
-        /// <summary>Adds a copy unless it would let a device hear itself.</summary>
         public bool TryAdd(string from, string to)
         {
             if (Reaches(to, from))
@@ -292,7 +280,6 @@ public static class Planner
             return true;
         }
 
-        // Only called on a graph without cycles, so it always ends.
         private bool Reaches(string from, string to) =>
             from == to || (_next.TryGetValue(from, out var targets) && targets.Any(t => Reaches(t, to)));
     }

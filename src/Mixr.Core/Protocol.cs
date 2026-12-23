@@ -5,7 +5,6 @@ using Mixr.Core.Routing;
 
 namespace Mixr.Core;
 
-/// <summary>A message from the UI.</summary>
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "type")]
 [JsonDerivedType(typeof(Ready), "ready")]
 [JsonDerivedType(typeof(FollowWindows), "followWindows")]
@@ -22,7 +21,6 @@ public abstract record UiMessage
     /// <summary>Counts the window's messages. The tray leaves it at zero.</summary>
     public int Seq { get; init; }
 
-    /// <summary>Asks for a first state message.</summary>
     public sealed record Ready : UiMessage;
 
     /// <summary>Clears the output chosen for an app in Windows settings, so it follows the default again.</summary>

@@ -4,7 +4,6 @@ using NAudio.Wave;
 
 namespace Mixr.Windows.Streams;
 
-/// <summary>Reads one source (a microphone, one app, or everything an output plays) into its lanes.</summary>
 internal sealed class CaptureStream : AudioThread
 {
     private const long BufferDuration = 40 * 10_000;
@@ -20,7 +19,6 @@ internal sealed class CaptureStream : AudioThread
         _flags = flags | AudioClientStreamFlags.EventCallback | AudioClientStreamFlags.AutoConvertPcm | AudioClientStreamFlags.SrcDefaultQuality;
     }
 
-    /// <summary>The lanes this source feeds. Safe to replace while running.</summary>
     public IReadOnlyList<Lane> Lanes
     {
         get => _lanes;

@@ -1,4 +1,3 @@
-/* Carries JSON messages to and from the engine: through WebView2 in the app, through a socket in the simulator. */
 export function connect(receive) {
   const host = window.chrome?.webview;
   if (host) {

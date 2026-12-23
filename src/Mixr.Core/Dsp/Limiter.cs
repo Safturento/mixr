@@ -1,6 +1,5 @@
 namespace Mixr.Core.Dsp;
 
-/// <summary>Leaves normal levels untouched and rounds off peaks, so summed sources never clip hard.</summary>
 public static class Limiter
 {
     private const float Knee = 0.9f;

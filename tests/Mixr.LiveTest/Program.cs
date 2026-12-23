@@ -7,8 +7,6 @@ using Mixr.LiveTest;
 using Mixr.Windows;
 using NAudio.CoreAudioApi;
 
-// Checks the engine against the real Windows audio system. It plays only -70 dBFS clicks, touches only its
-// own test app, and never changes a Windows default. Usage: Mixr.LiveTest <output> <quiet device>
 if (Guard.TryRun(args))
 {
     return 0;
@@ -131,7 +129,6 @@ static void TestTwoOutputs(Process clicker, string app, string first, string sec
     check("the clocks of both outputs agree", Math.Abs(byClocks - 150) < 10, $"{graph.LatencyTo(first):F1} - {graph.LatencyTo(second):F1} = {byClocks:F1} ms");
 }
 
-/// <summary>Watches two outputs for a long time. The gap between them must stay put and memory must not grow.</summary>
 /// <remarks>
 /// The gap comes from the clocks of the outputs. Listening only proves that both play, because Windows mixes a recorded
 /// process in 10 ms steps: the same running streams are heard 140 or 150 ms apart after the recording restarts.
@@ -169,14 +166,13 @@ static int Soak(string outputName, string quietName, int minutes)
         }
     }
 
-    var spread = gaps.Max() - gaps.Min();
-    Console.WriteLine($"{(spread < 10 ? "PASS" : "FAIL")}  the gap stayed between {gaps.Min():F1} and {gaps.Max():F1} ms");
+    var steady = gaps.All(g => Math.Abs(g - 150) < 10);
+    Console.WriteLine($"{(steady ? "PASS" : "FAIL")}  the gap stayed between {gaps.Min():F1} and {gaps.Max():F1} ms");
     clicker.StandardInput.Close();
     clicker.WaitForExit();
-    return spread < 10 ? 0 : 1;
+    return steady ? 0 : 1;
 }
 
-/// <summary>Straight through the graph, because the quiet device doubles as the second speaker.</summary>
 static Graph PlayOnTwo(Process clicker, string app, string first, string second)
 {
     var world = new World(
@@ -195,7 +191,6 @@ static Graph PlayOnTwo(Process clicker, string app, string first, string second)
     return graph;
 }
 
-/// <summary>Each second holds the app's own click and then one copy per output. This is the time between the two copies.</summary>
 static List<double> Apart(TimeSpan duration)
 {
     var clicks = Listener.Clicks(Environment.ProcessId, duration);
@@ -262,7 +257,6 @@ static void WaitUntil(Func<bool> done)
     }
 }
 
-// Clicks come once a second, so a shorter gap is between a click and mixr's copy of it.
 static List<double> Gaps(List<double> clicks) =>
     [.. clicks.Zip(clicks.Skip(1), (a, b) => b - a).Where(g => g < 600)];
 

@@ -5,7 +5,6 @@ using Mixr.Windows;
 
 namespace Mixr.App;
 
-/// <summary>Owns the engine for as long as mixr runs. The window comes and goes, the tray icon stays.</summary>
 internal sealed class TrayApp : ApplicationContext
 {
     private readonly string _folder;

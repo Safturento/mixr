@@ -16,8 +16,6 @@ public enum RouteState
     Off,
     Paused,
     Waiting,
-
-    /// <summary>No source or no output chosen yet.</summary>
     Incomplete,
 
     /// <summary>None of its connections can work.</summary>
@@ -25,8 +23,6 @@ public enum RouteState
 
     /// <summary>Ready, but the app is closed or the microphone is unplugged.</summary>
     Absent,
-
-    /// <summary>Connected, with nothing making sound.</summary>
     Silent,
     Playing,
 }
@@ -34,13 +30,9 @@ public enum RouteState
 public enum ConnectionStatus
 {
     Ok,
-
-    /// <summary>The route is off, paused or waiting.</summary>
     Inactive,
     Missing,
     Held,
-
-    /// <summary>Would feed a device back into itself.</summary>
     Loop,
 
     /// <summary>Another connection already plays this source on this device and sets its level and delay.</summary>
@@ -56,7 +48,6 @@ public enum ConnectionStatus
     Refused,
 }
 
-/// <summary>What should be running. The engine makes it so and the UI draws it.</summary>
 public sealed record Plan(
     ImmutableDictionary<string, RouteReport> Routes,
     ImmutableArray<Connection> Connections,
@@ -75,13 +66,11 @@ public sealed record ResolvedSource(SourceKind Kind, string? Id)
     public string Key => $"{Kind.ToString().ToLowerInvariant()}:{Id}";
 }
 
-/// <summary>One source on one output, with the route that asked for it.</summary>
 /// <param name="Route">A route id, or <see cref="Windows"/> for sound mixr leaves alone.</param>
 /// <param name="Device">The output key after looking up the default. Null when there is no default output.</param>
 /// <param name="Asked">What the route says, which can be "default".</param>
 /// <param name="Only">The app should leave its own output.</param>
 /// <param name="Present">The app is open or the input is connected.</param>
-/// <param name="Sounding">Audio is passing through now.</param>
 /// <param name="CoveredBy">Index of the connection that wins when the status is Covered.</param>
 public sealed record Connection(
     string Route,

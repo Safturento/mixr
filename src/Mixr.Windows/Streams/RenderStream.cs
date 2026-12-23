@@ -4,14 +4,12 @@ using NAudio.Wave;
 
 namespace Mixr.Windows.Streams;
 
-/// <summary>Mixes its lanes into one output device. Always shared mode, so other apps keep working.</summary>
 internal sealed class RenderStream(string deviceId) : AudioThread($"output {deviceId}")
 {
     private const long MinimumBuffer = 30 * 10_000;
 
     private volatile Lane[] _lanes = [];
 
-    /// <summary>The lanes mixed into this output. Safe to replace while running.</summary>
     public IReadOnlyList<Lane> Lanes
     {
         get => _lanes;

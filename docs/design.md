@@ -31,7 +31,7 @@ Windows remembers that setting after both the app and mixr have closed, and it c
 - A guard process waits for mixr to end, for any reason, and puts apps back.
 - When an app closed while it was parked, the guard stays and puts it back when it next starts.
 - While the journal has entries, Windows starts the guard at sign-in, in case the PC restarted or lost power.
-- When Windows refuses a move or a capture, mixr undoes it, leaves the app alone for 30 seconds, and says so in the window.
+- When Windows refuses a move, mixr undoes it, tries again after 30 seconds, and says so in the window. Routes that only add outputs keep working. When Windows refuses the capture itself, no route can use the app until the next try.
 
 The journal and `engine.lock` belong to the Windows user, not to a config folder. Only one process moves apps at a time.
 
@@ -39,7 +39,11 @@ The journal and `engine.lock` belong to the Windows user, not to a config folder
 
 Two devices never run at exactly the same speed. Each connection has a `Lane`: a buffer held at a target fill, the delay plus 35 ms of safety. The output side reads slightly faster or slower to keep the fill at the target. That gives the delay and corrects the drift with one mechanism.
 
-Audio arrives in packets of 10 ms. The fill therefore also counts the time since the last packet. An earlier version counted whole packets only, and after 11 minutes the delay between two outputs jumped by 10 ms.
+Audio arrives in packets of 10 ms. The fill therefore also counts the time since the last packet. Without that, the delay would jump by 10 ms whenever the clocks of the two devices slide past each other.
+
+A device that always asks for large blocks gets extra fill. One late block does not, because a larger fill is a longer delay.
+
+Each lane also measures its real latency with the clock of the output. The soak test uses that number. Listening is less exact, because Windows mixes a recorded process in 10 ms steps. On the development PC the delay between two outputs stayed within 6 ms of the chosen one. [followups.md](followups.md) has an idea for making that tighter.
 
 All streams use shared mode, so mixr never blocks another app from a device. When another app holds a device exclusively, mixr reports it and tries again every two seconds.
 

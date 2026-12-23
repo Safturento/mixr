@@ -1,4 +1,3 @@
-// Drives the real UI in headless Chrome against the simulator, which runs the real planner.
 // Usage: npm test            (set CHROME to use another browser binary)
 //        npm test -- shots/  also saves a screenshot of every scene
 import { spawn } from 'node:child_process';

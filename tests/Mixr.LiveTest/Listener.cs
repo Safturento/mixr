@@ -4,10 +4,8 @@ using Mixr.Windows.Streams;
 
 namespace Mixr.LiveTest;
 
-/// <summary>Records what one process tree plays on any device, so other sound on the PC never gets in the way.</summary>
 internal static class Listener
 {
-    /// <summary>Returns the start of each click in milliseconds.</summary>
     public static List<double> Clicks(int processId, TimeSpan duration)
     {
         var samples = Record(processId, duration);

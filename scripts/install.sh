@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Builds mixr in WSL and copies it to a Windows folder. Quit mixr from its tray icon first.
 # Usage: scripts/install.sh [folder]     The default is %LOCALAPPDATA%\Programs\mixr.
 set -euo pipefail
 cd "$(dirname "$0")/.."

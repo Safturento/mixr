@@ -12,7 +12,6 @@ const engine = connect(receive);
 let sent = 0, sentAt = 0;
 function send(message) { sentAt = Date.now(); engine.send({ ...message, seq: ++sent }); }
 
-/* Names and sentences. Status codes come from the planner; the words live here. */
 const outDev = id => S.world.outputs.find(d => d.id === id), inDev = id => S.world.inputs.find(d => d.id === id);
 const devName = id => S.config.names[id] ?? (outDev(id) ?? inDev(id))?.name ?? 'No device';
 const appName = id => S.world.apps.find(a => a.id === id)?.name ?? id;
@@ -32,7 +31,6 @@ const failText = c => ({
 }[c.status]);
 const isBroken = c => ['missing', 'held', 'loop', 'noQuiet', 'refused'].includes(c.status) || (c.status === 'covered' && isBroken(c.by));
 
-/* What a route's or picker's "default" stands for right now. The engine decides routing; these only look things up. */
 const resolveOutput = id => id === 'default' ? S.world.defaultOut : id;
 function resolveSource(ref) {
   const id = ref.id !== 'default' ? ref.id : ref.kind === 'input' ? S.world.defaultIn : S.world.defaultOut;
@@ -59,7 +57,6 @@ function routeStatus(r) {
   }
 }
 
-/* DOM patching, so focus and slider drags survive a new state message. */
 function morph(a, b) {
   if (a.nodeType === 3) { if (a.data !== b.data) a.data = b.data; return; }
   for (const { name } of [...a.attributes]) if (!b.hasAttribute(name)) a.removeAttribute(name);
@@ -77,7 +74,6 @@ function morph(a, b) {
 }
 function paint(el, html) { const t = el.cloneNode(false); t.innerHTML = html; morph(el, t); }
 
-/* Which rows to show, in an order that changes only when the routes are edited. */
 function rows() {
   const { config, world, plan } = S, lanes = config.routes, srcs = new Map(), outs = new Map(), last = lanes.length;
   lanes.forEach((r, i) => {
@@ -147,7 +143,6 @@ function render() {
   drawPicker(); drawWires();
 }
 
-/* Wires */
 function drawWires() {
   const board = $('#board'), box = board.getBoundingClientRect(), svg = $('#wires'), conns = S.plan.connections;
   const mid = (el, side) => { const r = el.getBoundingClientRect(); return { x: (side === 'l' ? r.left : r.right) - box.left, y: r.top + r.height / 2 - box.top }; };
@@ -188,7 +183,6 @@ function highlight(el) {
 }
 function dimOthers() { document.querySelectorAll('#wires g').forEach(g => g.classList.toggle('dim', !!hot && !g.dataset[hot.side].split('|').includes(hot.key))); }
 
-/* Details panel */
 function drawer() {
   const s = view.sel, chev = `<button class="tb hide" data-act="shut" aria-expanded="${!view.shut}" aria-label="${view.shut ? 'Show' : 'Hide'} details">${view.shut ? 'Show' : 'Hide'}</button>`;
   if (view.shut) return `<div class="dhead"><span class="state">${esc(s.kind === 'route' ? routeName(routeById(s.id)) : 'Details')}</span>${chev}</div>`;
@@ -272,7 +266,6 @@ function sourceFacts(key, chev) {
     ${ownOutputNote(s)}
     <div class="row"><button class="btn main" data-act="new" data-src="${esc(key)}">New route from ${esc(srcTitle(s))}</button></div>`);
 }
-/* An app can have its own output in the Windows volume mixer. If that is the quiet device, the app is silent. */
 function ownOutputNote(s) {
   const own = s.kind === 'app' && S.world.apps.find(a => a.id === s.id)?.ownOutput;
   if (!own) return '';
@@ -312,7 +305,6 @@ function intro(chev) {
     <p class="note">New routes start switched off, so nothing changes until you turn one on.</p>`);
 }
 
-/* Picker for sources and outputs */
 function pickerGroups() {
   const { what, route: rid, q } = view.picker, r = routeById(rid), w = S.world, hit = t => t.toLowerCase().includes(q.toLowerCase());
   const dev = (d, kind) => ({ v: { kind, id: d.id }, t: kind === 'playback' ? `All of ${devName(d.id)}` : devName(d.id), s: d.sysName, on: d.connected });
@@ -347,14 +339,12 @@ function drawPicker() {
 }
 function closePicker(refocus = true) { if (!view.picker) return; const { what, route } = view.picker; view.picker = null; render(); if (refocus) document.querySelector(`#drawer [data-act="pick"][data-what="${what}"][data-route="${route}"]`)?.focus(); }
 
-/* Editing. Every edit goes to the engine as a whole route and takes effect at once. */
 function edit(id, fn, key) {
   const r = structuredClone(routeById(id));
   fn(r);
-  S.config.routes = S.config.routes.map(x => x.id === id ? r : x); // The next edit builds on this one even before the engine answers.
+  S.config.routes = S.config.routes.map(x => x.id === id ? r : x);
   send({ type: 'putRoute', route: r, gesture: key });
 }
-/* Runs once the engine's answer has been drawn. The callback returns false while what it needs is not there yet. */
 let waiting = null;
 function afterAnswer(fn) { waiting = { fn, until: Date.now() + 1000 }; }
 function answerArrived() { if (waiting && (Date.now() > waiting.until || waiting.fn() !== false)) waiting = null; }
@@ -438,7 +428,6 @@ document.addEventListener('keydown', e => {
   }
 });
 
-/* Say what a change did: name the devices, routes and apps involved. */
 function narrate(was, now) {
   if (!was) return;
   const names = f => now.config.routes.filter(f).map(routeName), active = (s, r) => s.plan.routes[r.id]?.gate === 'active';
@@ -461,7 +450,7 @@ function narrate(was, now) {
 
 function receive(msg) {
   if (msg.type === 'state') {
-    if (msg.seq < sent && Date.now() - sentAt < 10000) return; // Older than an edit made here. A newer one follows.
+    if (msg.seq < sent && Date.now() - sentAt < 10000) return;
     for (const c of msg.plan.connections) Object.assign(c, { src: c.source.key, dev: c.device, by: msg.plan.connections[c.coveredBy] });
     const was = S;
     S = msg;
@@ -473,7 +462,6 @@ function receive(msg) {
   document.querySelectorAll('.src .end').forEach(e => e.querySelector('i').style.transform = `scaleY(${loudness(msg.sources[e.dataset.id])})`);
   document.querySelectorAll('.out .end').forEach(e => e.querySelector('i').style.transform = `scaleY(${loudness(msg.outputs[e.dataset.id])})`);
 }
-/* -54 dB to 0 dB over the height of the meter, which follows how loud it sounds. */
 const loudness = peak => peak > 0 ? Math.max(0, 1 + 20 * Math.log10(peak) / 54).toFixed(2) : 0;
 
 new ResizeObserver(() => { if (S) { drawWires(); drawPicker(); } }).observe($('#board'));

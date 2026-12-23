@@ -1,5 +1,4 @@
-// Drives the installed Windows app through WebView2's debugging port, with its own empty config folder.
-// It adds a route for an app that is not running, so no sound on the PC changes.
+// Drives the real Windows app. Give it a new data folder each time.
 // Usage: node app-check.mjs /mnt/c/path/to/mixr.exe 'C:\\path\\to\\data' [screenshot.png]
 import { spawn } from 'node:child_process';
 import { chromium } from 'playwright-core';

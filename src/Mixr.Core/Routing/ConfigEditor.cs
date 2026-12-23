@@ -2,10 +2,8 @@ using System.Collections.Immutable;
 
 namespace Mixr.Core.Routing;
 
-/// <summary>A change to the config, asked for by the UI or the tray menu.</summary>
 public abstract record Edit : UiMessage
 {
-    /// <summary>Adds the route, or replaces the one with the same id.</summary>
     /// <param name="Gesture">Edits with the same gesture in quick succession, like a slider drag, undo together.</param>
     public sealed record PutRoute(Route Route, string? Gesture = null) : Edit;
 
@@ -22,7 +20,6 @@ public abstract record Edit : UiMessage
     public sealed record Undo : Edit;
 }
 
-/// <summary>Holds the current config and the steps back from it.</summary>
 public sealed class ConfigEditor(Config initial, TimeProvider clock)
 {
     private const int MaxSteps = 50;
@@ -37,7 +34,6 @@ public sealed class ConfigEditor(Config initial, TimeProvider clock)
 
     public bool CanUndo => _history.Count > 0;
 
-    /// <summary>Applies an edit. <paramref name="world"/> supplies the details of devices the config starts to mention.</summary>
     public void Apply(Edit edit, World world)
     {
         if (edit is Edit.Undo)
@@ -70,7 +66,6 @@ public sealed class ConfigEditor(Config initial, TimeProvider clock)
         Config = next;
     }
 
-    /// <summary>Records that Windows gave known devices new ids. Not an edit, so it is not undone.</summary>
     public bool Rebind(ImmutableArray<KnownDevice> devices)
     {
         if (devices.SequenceEqual(Config.Devices))
@@ -82,7 +77,6 @@ public sealed class ConfigEditor(Config initial, TimeProvider clock)
         return true;
     }
 
-    /// <summary>For a first run: takes the only virtual output as the quiet device. With several, the user picks.</summary>
     public bool PickQuietDevice(World world)
     {
         if (Config is not { QuietDevice: null, Routes.IsEmpty: true } || CanUndo)
@@ -140,7 +134,6 @@ public sealed class ConfigEditor(Config initial, TimeProvider clock)
     private static int IndexOf(Config config, string routeId) =>
         config.Routes.IndexOf(config.Routes.FirstOrDefault(r => r.Id == routeId)!);
 
-    /// <summary>Forces a route from outside into the ranges the engine relies on.</summary>
     private static Route Clean(Route route) => route with
     {
         Name = Trim(route.Name),
@@ -161,7 +154,6 @@ public sealed class ConfigEditor(Config initial, TimeProvider clock)
         return string.IsNullOrEmpty(trimmed) ? null : trimmed[..Math.Min(trimmed.Length, MaxNameLength)];
     }
 
-    /// <summary>Keeps <see cref="Config.Devices"/> complete, so a mentioned device can be found after a re-plug.</summary>
     private static Config Remember(Config config, World world)
     {
         var mentioned = config.Routes

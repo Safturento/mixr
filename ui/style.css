@@ -19,7 +19,6 @@
 [hidden] { display: none !important; }
 html, body { height: 100%; margin: 0; overflow: hidden; }
 
-/* App window */
 #app {
   container: app / size; position: relative; width: 100vw; height: 100vh; overflow: hidden;
   background: var(--ground); color: var(--ink); font: 14px/1.35 var(--face);
@@ -40,7 +39,6 @@ html, body { height: 100%; margin: 0; overflow: hidden; }
 .tb.on { background: var(--ink); color: var(--ground); }
 #titlebar :focus-visible { outline-offset: -3px !important; }
 
-/* Map: sources, reason, outputs */
 #map { overflow: auto; padding: 12px 20px 14px; scrollbar-width: thin; scrollbar-color: var(--rule) transparent; }
 #board { position: relative; display: grid; grid-template-columns: 215px 1fr 320px 1.1fr 236px; align-items: start; min-height: 100%; }
 #wires { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
@@ -90,7 +88,6 @@ html, body { height: 100%; margin: 0; overflow: hidden; }
 #wires g.dim { opacity: .16; }
 #wires text { font-size: 12.5px; font-family: var(--face); fill: var(--ink); text-anchor: end; paint-order: stroke; stroke: var(--ground); stroke-width: 4px; font-variant-numeric: tabular-nums; }
 
-/* Details */
 #drawer { background: var(--drawer); border-top: 1px solid var(--rule); height: 318px; display: grid; grid-template-rows: auto minmax(0, 1fr); }
 #drawer.shut { height: 34px; }
 .dhead { display: flex; align-items: center; gap: 10px; padding: 9px 20px 7px; min-height: 48px; }

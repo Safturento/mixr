@@ -6,10 +6,8 @@ using Mixr.Windows;
 
 namespace Mixr.App;
 
-/// <summary>Shows the UI and carries messages between it and the engine.</summary>
 internal sealed class MainWindow : Form
 {
-    /// <summary>Not a real site. WebView2 serves the ui folder under this name, and nothing else is allowed to load.</summary>
     private const string Host = "mixr.example";
     private const string Home = $"https://{Host}/index.html";
 

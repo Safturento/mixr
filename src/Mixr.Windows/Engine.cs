@@ -9,14 +9,9 @@ namespace Mixr.Windows;
 
 public sealed record EngineOptions(string ConfigFolder)
 {
-    /// <summary>Off only in tests, which use tones too quiet to hear.</summary>
     public bool RefuseAudibleQuietDevice { get; init; } = true;
 }
 
-/// <summary>
-/// Keeps the audio matching the config. One thread owns all changing state: it waits for something to
-/// happen, reads Windows, plans, and makes the streams and parked apps match the plan.
-/// </summary>
 public sealed class Engine : IDisposable
 {
     private static readonly TimeSpan IdleStep = TimeSpan.FromMilliseconds(500);
@@ -93,7 +88,6 @@ public sealed class Engine : IDisposable
 
     private void Post(Action action)
     {
-        // A stream or device can still report in while the engine shuts down. Those reports no longer matter.
         try
         {
             _inbox.Add(action);
@@ -197,7 +191,6 @@ public sealed class Engine : IDisposable
         _graph.SetLevels(app => _parking.IsParked(app, _reader.AudioProcessesOf(app)));
     }
 
-    /// <summary>Parks the planned apps, and puts back any that mixr cannot play or Windows will not move.</summary>
     private void MoveApps()
     {
         if (_world.Output(_editor.Config.QuietDevice) is not { } quiet)
@@ -217,7 +210,6 @@ public sealed class Engine : IDisposable
             _parking.Release(app, _reader.ProcessesOf(app));
             _stepNow = true;
 
-            // An app that is just closing was not refused.
             if (processes.Any(p => Processes.PathOf(p) is not null))
             {
                 _reader.MarkRefused(app, Refusal.Move);

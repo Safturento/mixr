@@ -12,6 +12,7 @@ Format: see `~/.claude/conventions/followups.md`.
   - [2026-12-23 — Try the cases the prototype could not test](#2026-12-23--try-the-cases-the-prototype-could-not-test)
   - [2026-12-23 — Lower the added latency](#2026-12-23--lower-the-added-latency)
   - [2026-12-23 — Refuse loops through cables that share a driver name](#2026-12-23--refuse-loops-through-cables-that-share-a-driver-name)
+  - [2026-12-23 — Hold the delay by the clock of the output](#2026-12-23--hold-the-delay-by-the-clock-of-the-output)
 - [Resolved](#resolved)
 - [Abandoned](#abandoned)
 
@@ -74,6 +75,20 @@ Format: see `~/.claude/conventions/followups.md`.
 **What's been considered:** Treat such an input as carrying every output of that driver. That is safe but refuses some routes that would work.
 
 **Shape of work:** Small change in `DeviceNames` and `Feeds`, with planner tests.
+
+### 2026-12-23 — Hold the delay by the clock of the output
+
+**What:** The delay between two outputs moves by about 5 ms up and down over several minutes. It does not grow.
+
+**Why noticed:** The 30-minute live test showed gaps of 145 to 156 ms with 150 ms chosen. That is too little to hear between two rooms. Two speakers in one room could sound slightly different over time.
+
+**Anchors:** `src/Mixr.Core/Dsp/Lane.cs` (`MixInto`, `MeasureLatency`), `src/Mixr.Windows/Streams/RenderStream.cs`.
+
+**What's been considered:** The likely cause, not proven: a lane holds its own fill steady, but the amount already queued in the device differs with the moment Windows asks for more. The two slide past each other slowly.
+
+**Shape of work:** Steer the lane by the measured latency instead of its fill. Outputs with the same delay would then also line up with each other, as far as Windows knows their latency.
+
+**Open questions:** What fixed latency fits a Bluetooth output, which queues much more?
 
 ## Resolved
 

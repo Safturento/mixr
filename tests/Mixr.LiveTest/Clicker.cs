@@ -5,18 +5,12 @@ using NAudio.Wave;
 
 namespace Mixr.LiveTest;
 
-/// <summary>
-/// Stands in for Spotify: a separate process that plays a short click every second, far too quiet to hear.
-/// A tone at a hundredth of that runs in between, so Windows reports the app as playing.
-/// </summary>
 internal static class Clicker
 {
-    /// <summary>-70 dBFS.</summary>
     public const float Loudness = 0.0003f;
 
     private const int BurstFrames = Lane.SampleRate / 50;
 
-    /// <summary>Runs a copy of this program under another file name, because mixr knows apps by file name.</summary>
     public static Process Start(string exe) =>
         Process.Start(new ProcessStartInfo(exe, "click") { UseShellExecute = false, RedirectStandardInput = true })!;
 

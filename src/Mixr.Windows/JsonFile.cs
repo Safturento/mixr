@@ -3,10 +3,8 @@ using Mixr.Core;
 
 namespace Mixr.Windows;
 
-/// <summary>A small JSON file that is always either the old version or the new one, never half of each.</summary>
 internal sealed class JsonFile<T>(string path, T empty)
 {
-    /// <summary>Reads the file. An unreadable one is set aside as ".bad" so nothing is lost.</summary>
     public T Read()
     {
         try

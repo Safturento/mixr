@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the live checks in WSL and runs them on Windows. They play only inaudible clicks.
+# Checks the engine on Windows. It plays only clicks too quiet to hear and moves only its own test app.
 # Usage: scripts/live-test.sh "Focusrite" "VoiceMeeter Input"
 #        scripts/live-test.sh soak "Focusrite" "VoiceMeeter Input" 30     watches drift and memory for 30 minutes
 set -euo pipefail

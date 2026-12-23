@@ -6,7 +6,6 @@ using Route = Mixr.Core.Routing.Route;
 
 namespace Mixr.Sim;
 
-/// <summary>A PC made of plain data. The page can plug devices in and out and start and stop apps.</summary>
 internal sealed class PretendPc
 {
     private readonly ConfigEditor _editor;

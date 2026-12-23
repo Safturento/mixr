@@ -4,20 +4,14 @@ using Mixr.Windows.Streams;
 
 namespace Mixr.Windows;
 
-/// <summary>The running audio streams. <see cref="Apply"/> makes them match a plan and changes nothing when they already do.</summary>
 internal sealed class Graph(Action streamFailed) : IDisposable
 {
-    /// <summary>A lane fades within one block, and the device then plays what it already holds.</summary>
     private static readonly TimeSpan FadeOut = TimeSpan.FromMilliseconds(60);
 
     private readonly Dictionary<Tap, CaptureStream> _taps = [];
     private readonly Dictionary<string, RenderStream> _outputs = [];
     private readonly Dictionary<(Tap Tap, string Output), RunningLane> _lanes = [];
 
-    /// <summary>Opens, updates and closes streams to match the plan. New lanes stay silent until <see cref="SetLevels"/>.</summary>
-    /// <param name="deviceRefused">Called with the endpoint id and error of each device that would not open.</param>
-    /// <param name="appRefused">Called with each app that Windows would not let mixr capture.</param>
-    /// <returns>False when something would not open, so the caller should plan again.</returns>
     public bool Apply(Plan plan, World world, Action<string, int> deviceRefused, Action<string> appRefused)
     {
         var wanted = Wanted(plan, world);
@@ -64,23 +58,21 @@ internal sealed class Graph(Action streamFailed) : IDisposable
         return complete;
     }
 
-    /// <summary>Whether mixr can play this app right now, so that taking it off its own output is safe.</summary>
     public bool Carries(string app) => _lanes.Values.Any(l => l.Connection.Source is { Kind: SourceKind.App } source && source.Id == app);
 
-    /// <summary>Time from capture to hearing in milliseconds, by the clock of the output.</summary>
+    /// <summary>Milliseconds from capture to hearing, by the clock of the output.</summary>
     public double LatencyTo(string endpointId) => _lanes.Single(l => l.Key.Output == endpointId).Value.Lane.LatencyMs;
 
-    /// <summary>Lets lanes be heard. A replaced app stays silent here until it has left its own output, so it never plays twice.</summary>
+    /// <summary>Lets lanes be heard. A moved app stays silent here until it has left its own output, so it never plays twice.</summary>
     public void SetLevels(Predicate<string> isParked)
     {
         foreach (var lane in _lanes.Values)
         {
             var c = lane.Connection;
-            lane.Lane.Gain = c.Only && !isParked(c.Source.Id!) ? 0 : GainOf(c.Level);
+            lane.Lane.Gain = c.Only && !isParked(c.Source.Id!) ? 0 : PerceptualGain(c.Level);
         }
     }
 
-    /// <summary>Drops streams that ended by themselves and reports the devices behind them.</summary>
     public void RemoveFailed(Action<string, int> refused)
     {
         foreach (var (id, stream) in _outputs.Where(o => o.Value.Error is not null).ToList())
@@ -110,8 +102,7 @@ internal sealed class Graph(Action streamFailed) : IDisposable
         CloseUnused([]);
     }
 
-    /// <summary>Follows how loudness is heard: half way on the slider sounds about half as loud.</summary>
-    private static float GainOf(int level) => level / 100f * (level / 100f);
+    private static float PerceptualGain(int level) => level / 100f * (level / 100f);
 
     private static Dictionary<(Tap Tap, string Output), Connection> Wanted(Plan plan, World world)
     {
@@ -136,7 +127,6 @@ internal sealed class Graph(Action streamFailed) : IDisposable
         streams.Remove(key);
     }
 
-    /// <returns>The error when the stream would not open.</returns>
     private int? TryOpen<TKey, TStream>(Dictionary<TKey, TStream> streams, TKey key, Func<TStream> create)
         where TKey : notnull
         where TStream : AudioThread
@@ -206,8 +196,6 @@ internal sealed class Graph(Action streamFailed) : IDisposable
     }
 }
 
-/// <summary>One thing to capture: a process tree or a device.</summary>
-/// <param name="EndpointId">Null for an app.</param>
 internal sealed record Tap(SourceKind Kind, uint Process, string? EndpointId)
 {
     public static IEnumerable<Tap> For(ResolvedSource source, World world) => source.Kind switch

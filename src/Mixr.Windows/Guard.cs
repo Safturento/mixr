@@ -35,7 +35,6 @@ public static class Guard
             WaitForExit(int.Parse(id, CultureInfo.InvariantCulture));
         }
 
-        // A new engine takes over the journal, and starts its own guard.
         while (EngineLock.TryTake() is { } taken)
         {
             using (taken)

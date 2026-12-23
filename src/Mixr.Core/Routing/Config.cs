@@ -32,7 +32,6 @@ public enum Match
     Any,
 }
 
-/// <summary>What the user wrote. Everything mixr does follows from this and from what Windows reports.</summary>
 /// <param name="QuietDevice">Output nobody listens to. Replaced apps play there while mixr plays the copy.</param>
 /// <param name="Routes">List order settles clashes: the higher route sets level and delay.</param>
 /// <param name="Devices">Devices the config mentions, with enough detail to find them again after a re-plug.</param>
@@ -67,7 +66,6 @@ public sealed record SourceRef(SourceKind Kind, string Id);
 /// <param name="Delay">Milliseconds, 0 to 2000.</param>
 public sealed record Target(string Device, int Level, int Delay);
 
-/// <summary>A condition: a device is (or is not) connected, or is (or is not) the Windows default.</summary>
 public sealed record Test(TestKind Kind, Flow Flow, string Device, bool Is);
 
 /// <summary>
@@ -78,6 +76,5 @@ public sealed record KnownDevice(string Key, Flow Flow, string EndpointId, strin
 
 public static class DeviceKeys
 {
-    /// <summary>Follows whatever Windows currently uses as its default.</summary>
     public const string Default = "default";
 }

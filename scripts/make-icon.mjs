@@ -1,4 +1,3 @@
-// Draws src/Mixr.App/mixr.svg at every icon size and packs the pictures into mixr.ico.
 // Usage: node scripts/make-icon.mjs (after npm install in tests/ui)
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';

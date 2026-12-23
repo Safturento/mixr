@@ -21,7 +21,6 @@ internal static unsafe class AppOutputPolicy
     private const int SetSlot = 25;
     private const int GetSlot = 26;
 
-    // Windows 11 and late Windows 10 first, then older Windows 10.
     private static readonly Guid[] InterfaceIds =
         [new("ab3d4648-e242-459f-b02f-541c70306324"), new("2a59116d-6c4f-45e0-a74f-707e3fef9258")];
 
@@ -75,7 +74,6 @@ internal static unsafe class AppOutputPolicy
         return result >= 0;
     }
 
-    /// <returns>False when Windows refuses. Some roles can then be set.</returns>
     public static bool WriteAll(uint processId, string? endpointId) =>
         Enumerable.Range(0, RoleCount).All(role => Write(processId, role, endpointId));
 
