@@ -173,6 +173,7 @@ internal sealed class PretendPc
                     "couldNotCheck" => new UpdateState(UpdatePhase.CouldNotCheck, Running),
                     "downloading" => new UpdateState(UpdatePhase.Downloading, Running, Next),
                     "ready" => new UpdateState(UpdatePhase.Ready, Running, Next),
+                    "installing" => new UpdateState(UpdatePhase.Installing, Running, Next),
                     "didNotInstall" => new UpdateState(UpdatePhase.DidNotInstall, Running, Next),
                     _ => throw new ArgumentOutOfRangeException(nameof(id)),
                 };

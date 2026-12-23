@@ -174,6 +174,7 @@ try {
     ['development', 'A development build. It does not update itself.'],
     ['couldNotCheck', 'Could not check for updates. mixr tries again soon.'],
     ['downloading', 'Downloading 0.1.43'],
+    ['installing', 'Installing 0.1.43'],
   ]) {
     await page.sim({ sim: 'update', id: phase });
     await expectText(`${phase} is said plainly`, await page.locator('#drawer').innerText(), wanted);

@@ -13,12 +13,15 @@ public enum UpdatePhase
     /// <summary>The installer is on disk and its hash is right.</summary>
     Ready,
 
+    /// <summary>Setup is running and is about to ask mixr to quit.</summary>
+    Installing,
+
     /// <summary>Setup was started for this version and the app is still older.</summary>
     DidNotInstall,
 }
 
 /// <summary>What the window says about updates.</summary>
-/// <param name="Available">The newer version for Downloading, Ready and DidNotInstall. Null otherwise.</param>
+/// <param name="Available">The newer version for Downloading, Ready, Installing and DidNotInstall. Null otherwise.</param>
 public sealed record UpdateState(UpdatePhase Phase, Version Running, Version? Available = null)
 {
     public static readonly Version DevelopmentVersion = new(0, 0, 0);

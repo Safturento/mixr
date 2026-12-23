@@ -294,6 +294,7 @@ function updateRow() {
     couldNotCheck: ['Could not check for updates. mixr tries again soon.', 'bad'],
     downloading: [`Downloading ${u.available}`, ''],
     ready: [`${u.available} is ready`, ''],
+    installing: [`Installing ${u.available}. mixr restarts in a moment.`, ''],
     didNotInstall: [`${u.available} did not install`, 'bad'],
   }[u.phase];
   const when = u.phase === 'ready' ? 'mixr installs it by itself when this window is closed and no route has carried sound for 2 minutes. ' : u.phase === 'didNotInstall' ? 'mixr will not try again by itself. ' : '';

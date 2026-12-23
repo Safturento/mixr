@@ -111,9 +111,10 @@ public sealed class Updater : IDisposable
                 Directory.CreateDirectory(Path.GetDirectoryName(_triedPath)!);
                 File.WriteAllText(_triedPath, version.ToString());
                 _tried = version;
-                Publish();
                 Log.Write($"starting setup for {version}");
-                StartSetup(installer, windowOpen);
+                var setup = StartSetup(installer, windowOpen);
+                Show(new(UpdatePhase.Installing, _running, version));
+                _ = ReportFailureAsync(setup);
                 return true;
             }
         }
@@ -121,6 +122,11 @@ public sealed class Updater : IDisposable
         {
             // Called from the tray's own thread, where an exception would end the app. Setup that cannot start is only logged.
             Log.Write($"setup could not be started: {e.Message}");
+            lock (_gate)
+            {
+                Publish();
+            }
+
             return false;
         }
     }
@@ -131,12 +137,27 @@ public sealed class Updater : IDisposable
         _http.Dispose();
     }
 
-    private void StartSetup(string installer, bool windowOpen)
+    /// <summary>Setup replaces this process when it works, so mixr only sees it end when it did not.</summary>
+    private async Task ReportFailureAsync(Process setup)
+    {
+        using (setup)
+        {
+            await setup.WaitForExitAsync();
+            Log.Write($"setup ended with code {setup.ExitCode} and did not replace mixr");
+        }
+
+        lock (_gate)
+        {
+            Publish();
+        }
+    }
+
+    private Process StartSetup(string installer, bool windowOpen)
     {
         var arguments = string.Create(
             CultureInfo.InvariantCulture,
             $"/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /LOG=\"{_logPath}\" /update={(windowOpen ? "window" : "tray")}");
-        Process.Start(new ProcessStartInfo(installer, arguments) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(installer)! })?.Dispose();
+        return Process.Start(new ProcessStartInfo(installer, arguments) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(installer)! })!;
     }
 
     private Version? ReadTried()
@@ -232,9 +253,10 @@ public sealed class Updater : IDisposable
     }
 
     /// <summary>Call with the lock held.</summary>
-    private void Publish()
+    private void Publish() => Show(UpdateState.Resolve(_running, _tried, _offer?.Version, _offerReady, _checkFailed));
+
+    private void Show(UpdateState next)
     {
-        var next = UpdateState.Resolve(_running, _tried, _offer?.Version, _offerReady, _checkFailed);
         if (next == _state)
         {
             return;
