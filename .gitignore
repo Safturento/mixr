@@ -1,0 +1,28 @@
+# build output
+bin/
+obj/
+/artifacts/
+node_modules/
+/ui/dist/
+
+# IDE / editor
+/.idea
+.vs/
+*.user
+.vscode/*.local
+*.swp
+*~
+
+# OS metadata
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Local env / overrides / secrets
+*.local
+.env
+.env.*
+
+# Logs
+*.log
+logs
