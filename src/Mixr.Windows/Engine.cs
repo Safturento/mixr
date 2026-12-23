@@ -18,6 +18,9 @@ public sealed class Engine : IDisposable
     private static readonly TimeSpan MeterStep = TimeSpan.FromMilliseconds(50);
     private static readonly TimeSpan DeviceSettle = TimeSpan.FromMilliseconds(150);
     private static readonly TimeSpan DeviceRecheck = TimeSpan.FromSeconds(15);
+    /// <summary>How long an app may keep its own output while its copies fill up, so that it does not go silent in between.</summary>
+    private static readonly TimeSpan HandOver = TimeSpan.FromMilliseconds(300);
+
     private static readonly TimeSpan SaveDelay = TimeSpan.FromMilliseconds(500);
     private const int MaxReplans = 4;
 
@@ -32,7 +35,7 @@ public sealed class Engine : IDisposable
 
     private WindowsReader _reader = null!;
     private World _world = new([], [], null, null, []);
-    private Plan _plan = new(ImmutableDictionary<string, RouteReport>.Empty, [], [], false);
+    private Plan _plan = new(ImmutableDictionary<string, RouteReport>.Empty, [], ImmutableSortedDictionary<string, string>.Empty, false);
     private DateTime? _devicesChangedAt;
     private DateTime _devicesReadAt;
     private DateTime? _saveAt;
@@ -175,8 +178,8 @@ public sealed class Engine : IDisposable
             }
 
             _plan = Planner.Build(_editor.Config, _world);
-            var parked = _plan.Parked;
-            foreach (var app in _parking.Apps.Where(a => !parked.Contains(a)).ToList())
+            var homes = _plan.Homes;
+            foreach (var app in _parking.Apps.Where(a => !homes.ContainsKey(a)).ToList())
             {
                 _parking.Release(app, _reader.ProcessesOf(app));
             }
@@ -188,21 +191,22 @@ public sealed class Engine : IDisposable
         }
 
         MoveApps();
-        _graph.SetLevels(app => _parking.IsParked(app, _reader.AudioProcessesOf(app)));
+        _graph.SetLevels(app => Parking.IsAt(EndpointOf(_plan.Homes[app]), _reader.AudioProcessesOf(app)));
     }
 
     private void MoveApps()
     {
-        if (_world.Output(_editor.Config.QuietDevice) is not { } quiet)
+        foreach (var (app, home) in _plan.Homes)
         {
-            return;
-        }
-
-        foreach (var app in _plan.Parked)
-        {
+            var isDirect = _plan.Connections.Any(c => c.Direct && c.Source.Id == app);
             // Until the app opens audio there is nothing to move.
             var processes = _reader.AudioProcessesOf(app);
-            if (_graph.Carries(app) && (processes.Count == 0 || _parking.Park(app, processes, quiet.EndpointId)))
+            if (!isDirect && _world.App(app)!.Playing && !Parking.IsAt(EndpointOf(home), processes))
+            {
+                SpinWait.SpinUntil(() => _graph.IsReady(app), HandOver);
+            }
+
+            if ((isDirect || _graph.Carries(app)) && (processes.Count == 0 || _parking.Park(app, processes, EndpointOf(home))))
             {
                 continue;
             }
@@ -216,6 +220,8 @@ public sealed class Engine : IDisposable
             }
         }
     }
+
+    private string EndpointOf(string output) => _world.Output(output)!.EndpointId;
 
     private void Handle(UiMessage message)
     {
@@ -256,7 +262,7 @@ public sealed class Engine : IDisposable
 
     private void Publish()
     {
-        var plan = _plan with { Parked = [.. _plan.Parked.Intersect(_parking.Apps)] };
+        var plan = _plan with { Homes = _plan.Homes.RemoveRange(_plan.Homes.Keys.Except(_parking.Apps)) };
         var state = new StateMessage(_editor.Config, _world, plan, _editor.CanUndo, Autostart.IsOn, _seq);
         var text = Wire.Write(state);
         if (text != _lastState)

@@ -10,16 +10,28 @@ public static class Planner
         var connections = config.Routes.SelectMany(r => Expand(world, r, gates[r.Id].Gate)).ToList();
 
         var quietReady = IsQuietReady(config, world, connections);
-        Claim(world, connections, quietReady);
-        var parked = ChooseParked(connections);
-        LeaveOwnSoundAlone(world, connections, parked);
-        connections.AddRange(OwnSound(world, parked));
+        if (!quietReady)
+        {
+            var trial = connections.ToList();
+            Claim(world, trial, []);
+            var needQuiet = Taken(trial).Where(app => FindDirect(trial, app) is null).ToHashSet();
+            Claim(world, connections, needQuiet);
+        }
+        else
+        {
+            Claim(world, connections, []);
+        }
+
+        var taken = Taken(connections);
+        LeaveOwnSoundAlone(world, connections, taken);
+        SetTiming(world, connections, taken);
+        connections.AddRange(OwnSound(world, taken));
         MarkSounding(world, connections);
 
         var reports = config.Routes.ToImmutableDictionary(
             r => r.Id,
             r => Report(world, r, gates[r.Id].Gate, gates[r.Id].Tests, connections));
-        return new Plan(reports, [.. connections], [.. parked.Order(StringComparer.Ordinal)], quietReady);
+        return new Plan(reports, [.. connections], Homes(config, world, connections, taken), quietReady);
     }
 
     public static string? ResolveOutput(World world, string device) =>
@@ -70,7 +82,8 @@ public static class Planner
         _ => world.Output(source.Id) is { Connected: true, Held: false },
     };
 
-    private static void Claim(World world, List<Connection> connections, bool quietReady)
+    /// <param name="needQuiet">Apps that would have to go to the quiet device while it is not ready.</param>
+    private static void Claim(World world, List<Connection> connections, HashSet<string> needQuiet)
     {
         var claims = new Dictionary<(string Source, string Device), int>();
         var feeds = new Feeds();
@@ -93,7 +106,7 @@ public static class Planner
                 continue;
             }
 
-            if (Obstacle(world, connection, quietReady) is { } obstacle)
+            if (Obstacle(world, connection, needQuiet) is { } obstacle)
             {
                 connections[index] = connection with { Status = obstacle };
                 continue;
@@ -119,7 +132,7 @@ public static class Planner
         }
     }
 
-    private static ConnectionStatus? Obstacle(World world, Connection connection, bool quietReady)
+    private static ConnectionStatus? Obstacle(World world, Connection connection, HashSet<string> needQuiet)
     {
         if (connection.Source.Kind != SourceKind.App)
         {
@@ -130,7 +143,7 @@ public static class Planner
         {
             Refusal.Capture => ConnectionStatus.Refused,
             Refusal.Move when connection.Only => ConnectionStatus.Refused,
-            _ => connection.Only && !quietReady ? ConnectionStatus.NoQuiet : null,
+            _ => connection.Only && needQuiet.Contains(connection.Source.Id!) ? ConnectionStatus.NoQuiet : null,
         };
     }
 
@@ -147,19 +160,74 @@ public static class Planner
         && quiet.Id != world.DefaultOut
         && !connections.Any(c => c.Status != ConnectionStatus.Inactive && (c.Device == quiet.Id || HeardDevice(world, c.Source) == quiet.Id));
 
-    private static HashSet<string> ChooseParked(List<Connection> connections) =>
-        [.. connections.Where(c => c.Only && c.Present && Winner(connections, c).Status == ConnectionStatus.Ok).Select(c => c.Source.Id!)];
+    /// <summary>Apps that leave the output Windows would give them, because a route has a working one for them.</summary>
+    private static HashSet<string> Taken(List<Connection> connections) =>
+        [.. connections.Where(c => c.Only && Winner(connections, c).Status == ConnectionStatus.Ok).Select(c => c.Source.Id!)];
+
+    /// <summary>
+    /// The output where Windows can play a taken app itself, so nothing is late and no quiet device is needed. That takes
+    /// full level and no delay, and every other output must be late enough for its copy to be ready.
+    /// </summary>
+    private static int? FindDirect(List<Connection> connections, string app)
+    {
+        var mine = Enumerable.Range(0, connections.Count)
+            .Where(i => connections[i] is { Status: ConnectionStatus.Ok, Source.Kind: SourceKind.App } c && c.Source.Id == app)
+            .ToList();
+        var direct = mine.Where(i => connections[i] is { Delay: 0, Level: 100 }).ToList();
+        return direct.Count == 1 && mine.All(i => i == direct[0] || connections[i].Delay >= Timing.App) ? direct[0] : null;
+    }
+
+    /// <summary>
+    /// Makes every delay exact where the copies can be ready in time. Otherwise all outputs of the source move back by the
+    /// same amount, so they still match each other. That is impossible when the original is heard too.
+    /// </summary>
+    private static void SetTiming(World world, List<Connection> connections, HashSet<string> taken)
+    {
+        var sources = Enumerable.Range(0, connections.Count)
+            .Where(i => connections[i].Status == ConnectionStatus.Ok)
+            .GroupBy(i => connections[i].Source)
+            .ToList();
+        foreach (var source in sources)
+        {
+            var earliest = Timing.Earliest(source.Key.Kind);
+            var isTaken = source.Key.Kind == SourceKind.App && taken.Contains(source.Key.Id!);
+            var direct = isTaken ? FindDirect(connections, source.Key.Id!) : null;
+            var originalIsHeard = source.Key.Kind switch
+            {
+                SourceKind.App => !isTaken || direct is not null,
+                SourceKind.Playback => world.Output(source.Key.Id) is { Virtual: false },
+                _ => false,
+            };
+            var shift = originalIsHeard ? 0 : Math.Max(0, earliest - source.Min(i => connections[i].Delay));
+            foreach (var i in source)
+            {
+                var c = connections[i];
+                connections[i] = i == direct ? c with { Direct = true } : c with { Late = Math.Max(earliest, c.Delay + shift) };
+            }
+        }
+    }
+
+    private static ImmutableSortedDictionary<string, string> Homes(Config config, World world, List<Connection> connections, HashSet<string> taken)
+    {
+        var homes = ImmutableSortedDictionary.CreateBuilder<string, string>(StringComparer.Ordinal);
+        foreach (var app in world.Apps.Where(a => taken.Contains(a.Id)))
+        {
+            homes[app.Id] = connections.FirstOrDefault(c => c.Direct && c.Source.Id == app.Id)?.Device ?? config.QuietDevice!;
+        }
+
+        return homes.ToImmutable();
+    }
 
     private static Connection Winner(List<Connection> connections, Connection connection) =>
         connection.CoveredBy is { } winner ? connections[winner] : connection;
 
-    private static void LeaveOwnSoundAlone(World world, List<Connection> connections, HashSet<string> parked)
+    private static void LeaveOwnSoundAlone(World world, List<Connection> connections, HashSet<string> taken)
     {
         for (var i = 0; i < connections.Count; i++)
         {
             var c = connections[i];
             if (c is { Status: ConnectionStatus.Ok, Source.Kind: SourceKind.App }
-                && !parked.Contains(c.Source.Id!)
+                && !taken.Contains(c.Source.Id!)
                 && world.App(c.Source.Id!) is { } app
                 && c.Device == OwnDevice(world, app)?.Id)
             {
@@ -172,9 +240,9 @@ public static class Planner
     private static Device? OwnDevice(World world, App app) =>
         world.Output(app.OwnOutput) is { Connected: true } own ? own : world.Output(world.DefaultOut);
 
-    private static IEnumerable<Connection> OwnSound(World world, HashSet<string> parked) =>
+    private static IEnumerable<Connection> OwnSound(World world, HashSet<string> taken) =>
         from app in world.Apps
-        where !parked.Contains(app.Id)
+        where !taken.Contains(app.Id)
         let output = OwnDevice(world, app)
         select new Connection(
             Connection.Windows,

@@ -30,23 +30,37 @@ To remove mixr:
 
 ## Use
 
-1. Open **Settings** and choose a quiet device. See below for what it does. mixr picks it for you when there is only one candidate.
-2. Choose **New route**, then add sources, conditions and outputs.
-3. Switch the route on.
+1. Choose **New route**, then add sources, conditions and outputs.
+2. Switch the route on.
+3. If the route says it needs a quiet device, choose one in **Settings**. See below for what it does. mixr picks it for you when there is only one candidate.
 
 Closing the window leaves mixr running in the tray. The tray menu switches routes on and off, pauses all of them, and quits. Quitting puts every app back where it played before. An app that is closed at that moment is put back when it next opens, also after a restart of the PC.
 
+### Delay
+
+The delay you set is what you hear, measured from the moment the app itself would be heard.
+
+Windows needs 80 ms to hand over the sound of an app and play a copy of it. Whether you notice that depends on the route:
+
+- One output at 100% and 0 ms, and the others at 80 ms or more: Windows plays the app on the first output directly. Nothing is late.
+- Every output at 80 ms or more: the copies are ready in time. Nothing is late.
+- Anything else, such as two outputs at 0 ms: all outputs move back by the same amount, at most 80 ms, so they still match each other. The window shows the real delay of each one.
+- An app that also plays on its own output: its copies are heard after 80 ms or after their delay, whichever is longer.
+
+A copy of a whole device takes 45 ms, and a microphone 90 ms.
+
 ### The quiet device
 
-Windows has no official way to silence an app and still capture its sound. To delay an app or move it, mixr points the app at an output nobody hears and plays a copy where you want it. That output is the quiet device. Any virtual output works, such as the one Voicemeeter or [VB-CABLE](https://vb-audio.com/Cable/) installs.
+Windows has no official way to silence an app and still capture its sound. When no output can play an app directly, mixr points the app at an output nobody hears and plays copies where you want them. That output is the quiet device. Any virtual output works, such as the one Voicemeeter or [VB-CABLE](https://vb-audio.com/Cable/) installs.
 
 Voicemeeter plays whatever reaches its device, so close Voicemeeter before you use its device this way. mixr refuses the device while Voicemeeter runs.
 
-A route that only adds outputs ("here and on the Windows default") does not need a quiet device.
+A route that plays the app directly on one output does not need a quiet device. Neither does one that only adds outputs ("here and on the Windows default").
 
 ## Limits
 
-- Sound that goes through a route arrives about 100 ms late, on top of the delay you set.
+- A copy cannot be heard sooner than 80 ms after the app itself. See [Delay](#delay).
+- Bluetooth speakers add their own delay, which Windows does not report. Delay the other outputs until they match.
 - mixr does not change the Windows default. If Windows switches to a Bluetooth speaker when it connects, every app without a route follows it there.
 - Windows keeps a separate default for calls. mixr shows and follows the main one only.
 - An app that is muted in the Windows volume mixer is silent in its routes too.
