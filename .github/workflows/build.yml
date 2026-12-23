@@ -1,0 +1,106 @@
+name: build
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    # A push that changes only these files builds nothing. A pull request always builds.
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Mixr.Core tests
+        run: dotnet test tests/Mixr.Core.Tests --nologo
+      - name: UI tests against the simulator
+        working-directory: tests/ui
+        env:
+          DOTNET: dotnet
+          CHROME: /usr/bin/google-chrome
+        run: |
+          npm ci
+          npm test
+
+  installer:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    env:
+      # The test needs a version that is higher than the one that ships.
+      VERSION: 0.1.${{ github.run_number }}
+      VERSION_B: 0.2.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+      - name: Build the setup program
+        shell: powershell
+        run: scripts/build-installer.ps1 -Version $env:VERSION -OutputDir artifacts/installer
+      - name: Build version B for the update test
+        shell: powershell
+        run: scripts/build-installer.ps1 -Version $env:VERSION_B -OutputDir artifacts/installer-b
+      - name: Test install, update and uninstall
+        shell: powershell
+        run: >
+          scripts/installer-test.ps1
+          -SetupA artifacts/installer/mixr-setup.exe -VersionA $env:VERSION
+          -SetupB artifacts/installer-b/mixr-setup.exe -VersionB $env:VERSION_B
+          -OutputDir artifacts/installer-test
+      - name: Upload the setup program
+        uses: actions/upload-artifact@v7
+        with:
+          name: installer
+          path: |
+            artifacts/installer/mixr-setup.exe
+            artifacts/installer/update.json
+          if-no-files-found: error
+      - name: Upload screenshots and logs of the test
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: installer-test
+          path: artifacts/installer-test/
+          if-no-files-found: warn
+
+  release:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [test, installer]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: release
+      cancel-in-progress: false
+    env:
+      VERSION: 0.1.${{ github.run_number }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: installer
+          path: release
+      - name: Publish the release
+        working-directory: release
+        run: |
+          gh release create "v$VERSION" mixr-setup.exe update.json \
+            --target "$GITHUB_SHA" --title "mixr $VERSION" --generate-notes
