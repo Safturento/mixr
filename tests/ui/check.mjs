@@ -51,6 +51,8 @@ try {
   await expectText('the example route plays', await page.lane('Music downstairs'), 'Playing while Edifier downstairs is connected');
   await expectText('a route waits for its device', await page.lane('Calls on headphones'), 'Waiting for WH-1000XM4 to connect');
   await expectText('the wire shows level and delay', await page.locator('#wires').innerText().catch(() => page.locator('#wires').textContent()), '80%  150 ms');
+  const wires = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll('#wires g[data-src="app:discord.exe"]')].map(g => [g.dataset.via, [g.querySelector('path').style.stroke, g.querySelector('path').getAttribute('class')].join(' ')])));
+  check('a waiting route has dashed wires in its own color', wires.calls === 'var(--c1) soft' && wires.windows === 'var(--quiet-wire) idle', JSON.stringify(wires));
   await page.shot('example');
   await page.sim({ sim: 'connect', id: 'edifier', on: false });
   await expectText('the route stops when its device leaves', await page.lane('Music downstairs'), 'Waiting for Edifier downstairs to connect');

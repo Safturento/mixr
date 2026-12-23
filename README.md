@@ -20,7 +20,13 @@ You need Windows 11, WSL with the .NET 10 SDK, and the [.NET 10 desktop runtime]
 scripts/install.sh
 ```
 
-This builds mixr and copies it to `%LOCALAPPDATA%\Programs\mixr`. Start `mixr.exe` there. To remove mixr, turn off "Start mixr with Windows" in its settings, quit it, and delete that folder and `%LOCALAPPDATA%\mixr`, which holds the config and log.
+This builds mixr and copies it to `%LOCALAPPDATA%\Programs\mixr`. Start `mixr.exe` there.
+
+To remove mixr:
+
+1. Turn off **Start mixr with Windows** in its settings, open every app that has a route, and quit mixr from the tray. Windows can only put an app back while that app is open.
+2. Check that `%LOCALAPPDATA%\mixr\parked.json` contains `[]`. Anything else in there is an app that mixr still has to put back.
+3. Delete `%LOCALAPPDATA%\Programs\mixr` and `%LOCALAPPDATA%\mixr`.
 
 ## Use
 
@@ -28,7 +34,7 @@ This builds mixr and copies it to `%LOCALAPPDATA%\Programs\mixr`. Start `mixr.ex
 2. Choose **New route**, then add sources, conditions and outputs.
 3. Switch the route on.
 
-Closing the window leaves mixr running in the tray. The tray menu switches routes on and off, pauses all of them, and quits. Quitting puts every app back where it played before.
+Closing the window leaves mixr running in the tray. The tray menu switches routes on and off, pauses all of them, and quits. Quitting puts every app back where it played before. An app that is closed at that moment is put back when it next opens, also after a restart of the PC.
 
 ### The quiet device
 
@@ -40,7 +46,7 @@ A route that only adds outputs ("here and on the Windows default") does not need
 
 ## Limits
 
-- Sound that goes through a route arrives about 90 ms late, on top of the delay you set.
+- Sound that goes through a route arrives about 100 ms late, on top of the delay you set.
 - mixr does not change the Windows default. If Windows switches to a Bluetooth speaker when it connects, every app without a route follows it there.
 - Windows keeps a separate default for calls. mixr shows and follows the main one only.
 - An app that is muted in the Windows volume mixer is silent in its routes too.
@@ -55,4 +61,5 @@ A route that only adds outputs ("here and on the Windows default") does not need
 | `dotnet test tests/Mixr.Core.Tests` | Tests the routing rules and the delay line. |
 | `dotnet run --project tools/Mixr.Sim` | Serves the UI at http://localhost:5180 with a pretend PC. Add `?scene=held` or another scene from `tools/Mixr.Sim/PretendPc.cs`. |
 | `cd tests/ui && npm install && npm test` | Drives the UI in Chrome against the simulator. |
-| `scripts/live-test.sh "Focusrite" "VoiceMeeter Input"` | Checks the engine on real devices with clicks too quiet to hear. The names are parts of an output's name and of a quiet device's name. |
+| `scripts/live-test.sh "Focusrite" "VoiceMeeter Input"` | Checks the engine on real devices with clicks too quiet to hear. The names are parts of an output's name and of a quiet device's name. Quit mixr first. |
+| `scripts/live-test.sh soak "Focusrite" "VoiceMeeter Input" 30` | Watches the delay between two outputs and the memory use for 30 minutes. |

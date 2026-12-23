@@ -160,7 +160,7 @@ legend { font-size: 13px; color: var(--ink2); padding: 0; margin-bottom: 3px; }
   .dbody { grid-template-columns: 196px minmax(0, 1fr) 342px; }
   .dcol { padding: 8px 10px 12px 14px; }
   .dcol:first-child { padding-left: 20px; }
-  .orow { grid-template-columns: minmax(0, 1fr) 54px 54px 68px 26px; gap: 5px; }
+  .orow { grid-template-columns: minmax(0, 1fr) 48px 60px 68px 26px; gap: 5px; }
   .title { flex-basis: 200px; }
   .test select { max-width: 100%; }
   .end .nm, .lane .nm { font-size: 15px; }

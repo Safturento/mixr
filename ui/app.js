@@ -158,7 +158,7 @@ function drawWires() {
   let html = '', labels = '';
   const shown = conns.filter(c => c.status !== 'inactive' || S.plan.routes[c.route].gate === 'waiting' || isSel('route', c.route));
   const seg = (g, a, b, end) => {
-    const best = (end && g.find(isBroken)) ?? g.find(c => c.sounding) ?? g.find(c => c.status === 'ok') ?? g[0], c = best;
+    const best = (end ? g.find(isBroken) : null) ?? g.find(c => c.sounding) ?? g.find(c => c.status === 'ok') ?? g[0], c = best;
     const soft = c.status === 'inactive', broken = end && isBroken(c), covered = end && ['covered', 'already'].includes(c.status);
     const run = end ? Math.min(96, (b.x - a.x) * .72) : 0, stop = b.x - (broken ? 26 : 0), k = b.x - run, h = (k - a.x) * .55;
     const cls = soft || covered ? 'soft' : g.some(x => x.sounding || x.by?.sounding) ? '' : 'idle';

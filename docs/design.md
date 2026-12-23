@@ -18,23 +18,28 @@ One engine thread owns all changing state. Device notifications, UI messages and
 - Within a route, a device picked by name beats "Windows default" when both are the same device.
 - A route plays on the outputs that are connected and says which ones are missing.
 - A connection that would feed an output back into itself is refused, also through a virtual cable.
+- A route that cannot take an app's sound claims nothing, so a lower route can still use that output.
 - An app leaves its own output only when mixr has a working output for it and the quiet device is ready. When anything fails, the app goes back to its own output, because a wrong output is better than silence.
 
 ## Moving an app
 
 Capturing one app uses process loopback, which needs no driver. A muted app, or one at zero volume, captures as silence, so mixr cannot mute the original. It sets the app's output to the quiet device instead, the same setting as in the Windows volume mixer, through `IAudioPolicyConfigFactory`.
 
-Windows remembers that setting after both the app and mixr have closed, and it can only be cleared while the app runs. Three things keep an app from being stranded:
+Windows remembers that setting after both the app and mixr have closed, and it can only be cleared while the app runs. These things keep an app from being stranded:
 
-- `parked.json` records the original setting before each move.
+- `parked.json` records the original setting before each move. Windows keeps the setting per program file, so the journal does too. Two installs of one browser are two entries.
 - A guard process waits for mixr to end, for any reason, and puts apps back.
 - When an app closed while it was parked, the guard stays and puts it back when it next starts.
+- While the journal has entries, Windows starts the guard at sign-in, in case the PC restarted or lost power.
+- When Windows refuses a move or a capture, mixr undoes it, leaves the app alone for 30 seconds, and says so in the window.
 
-`engine.lock` makes sure only one process moves apps at a time.
+The journal and `engine.lock` belong to the Windows user, not to a config folder. Only one process moves apps at a time.
 
 ## Delay and drift
 
-Two devices never run at exactly the same speed. Each connection has a `Lane`: a buffer held at a target fill, the delay plus 30 ms of safety. The output side reads slightly faster or slower to keep the fill at the target. That gives the delay and corrects the drift with one mechanism.
+Two devices never run at exactly the same speed. Each connection has a `Lane`: a buffer held at a target fill, the delay plus 35 ms of safety. The output side reads slightly faster or slower to keep the fill at the target. That gives the delay and corrects the drift with one mechanism.
+
+Audio arrives in packets of 10 ms. The fill therefore also counts the time since the last packet. An earlier version counted whole packets only, and after 11 minutes the delay between two outputs jumped by 10 ms.
 
 All streams use shared mode, so mixr never blocks another app from a device. When another app holds a device exclusively, mixr reports it and tries again every two seconds.
 

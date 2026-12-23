@@ -11,6 +11,7 @@ Format: see `~/.claude/conventions/followups.md`.
   - [2026-12-23 — Show and use the default for calls](#2026-12-23--show-and-use-the-default-for-calls)
   - [2026-12-23 — Try the cases the prototype could not test](#2026-12-23--try-the-cases-the-prototype-could-not-test)
   - [2026-12-23 — Lower the added latency](#2026-12-23--lower-the-added-latency)
+  - [2026-12-23 — Refuse loops through cables that share a driver name](#2026-12-23--refuse-loops-through-cables-that-share-a-driver-name)
 - [Resolved](#resolved)
 - [Abandoned](#abandoned)
 
@@ -52,15 +53,27 @@ Format: see `~/.claude/conventions/followups.md`.
 
 ### 2026-12-23 — Lower the added latency
 
-**What:** Routed sound arrives about 90 ms late before any chosen delay. That does not matter for music, but it does for games, video and hearing your own microphone.
+**What:** Routed sound arrives about 100 ms late before any chosen delay. That does not matter for music, but it does for games, video and hearing your own microphone.
 
-**Why noticed:** Measured in the live test. The parts are the app's own output buffer, the 30 ms safety fill, and the 30 ms output buffer. A restart can also shift the result by about 10 ms.
+**Why noticed:** Measured in the live test. The parts are the app's own output buffer, the 35 ms safety fill, and the 30 ms output buffer.
 
 **Anchors:** `src/Mixr.Core/Dsp/Lane.cs` (`SafetyMs`), `src/Mixr.Windows/Streams/RenderStream.cs` (`MinimumBuffer`).
 
 **What's been considered:** Smaller buffers risk dropouts when the PC is busy. The prototype favors no dropouts.
 
 **Shape of work:** Measure dropouts at smaller sizes, then maybe a "low latency" choice for each route.
+
+### 2026-12-23 — Refuse loops through cables that share a driver name
+
+**What:** mixr refuses a route that feeds a virtual cable back into itself only when the cable has exactly one output and one input with the same driver name. With a driver that installs several, mixr treats the input as a normal microphone and allows the loop.
+
+**Why noticed:** The Codex review of the prototype. The PC it was built on has one Voicemeeter pair, which is recognized.
+
+**Anchors:** `src/Mixr.Core/Routing/DeviceNames.cs` (`CableSource`), `src/Mixr.Core/Routing/Planner.cs` (`HeardDevice`).
+
+**What's been considered:** Treat such an input as carrying every output of that driver. That is safe but refuses some routes that would work.
+
+**Shape of work:** Small change in `DeviceNames` and `Feeds`, with planner tests.
 
 ## Resolved
 
