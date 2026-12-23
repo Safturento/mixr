@@ -72,7 +72,7 @@ static int RunAll(string outputName, string quietName)
                 Check("the route reports that it is playing", states().Plan.Routes["test"].State == RouteState.Playing, states().Plan.Routes["test"].State.ToString());
 
                 var gaps = Gaps(Listener.Clicks(Environment.ProcessId, TimeSpan.FromSeconds(5)));
-                Check("each click is heard once more, later", gaps.Count >= 3 && gaps.All(g => g is > 150 and < 320), Show(gaps));
+                Check("each click is heard once more, 150 ms later", gaps.Count >= 3 && gaps.All(g => Math.Abs(g - 150) < 25), Show(gaps));
 
                 engine.Send(new Edit.PutRoute(route with { Outputs = [new(output, 100, 250)] }));
                 Thread.Sleep(1500);
@@ -86,6 +86,7 @@ static int RunAll(string outputName, string quietName)
             }
         }
 
+        TestDirect(clicker, quiet, output, route, before, Check);
         TestTwoOutputs(clicker, app, output, quiet, Check);
 
         using (var engine = Process.Start(EngineProcess(folder = NewFolder(), quiet, route))!)
@@ -119,6 +120,29 @@ static int RunAll(string outputName, string quietName)
     return failures == 0 ? 0 : 1;
 }
 
+/// <summary>The app itself plays on the first output, and mixr adds a copy on the second one. No quiet device is set.</summary>
+static void TestDirect(Process clicker, string first, string second, Route route, string?[] before, Action<string, bool, string> check)
+{
+    using var held = TakeLock();
+    var direct = route with { Tests = [], Outputs = [new(first, 100, 0), new(second, 100, 150)] };
+    using (var engine = StartEngine(NewFolder(), null, direct, held, out var states))
+    {
+        WaitUntil(() => IsOn(clicker, first));
+        Thread.Sleep(1500);
+        check("an app moves straight to an output without delay", IsOn(clicker, first), Describe(clicker));
+        check("that needs no quiet device", states().Plan.Routes["test"].State == RouteState.Playing, states().Plan.Routes["test"].State.ToString());
+        var gaps = Gaps(Listener.Clicks(Environment.ProcessId, TimeSpan.FromSeconds(5)));
+        check("the copy is heard 150 ms after the app itself", gaps.Count >= 3 && gaps.All(g => Math.Abs(g - 150) < 25), Show(gaps));
+
+        engine.Send(new Edit.PutRoute(direct with { Outputs = [new(second, 100, 0), new(first, 100, 150)] }));
+        WaitUntil(() => IsOn(clicker, second));
+        check("changing the outputs moves the app along", IsOn(clicker, second), Describe(clicker));
+    }
+
+    WaitUntil(() => SameAs(before, clicker));
+    check("the app is put back from a direct output too", SameAs(before, clicker), Describe(clicker));
+}
+
 static void TestTwoOutputs(Process clicker, string app, string first, string second, Action<string, bool, string> check)
 {
     using var graph = PlayOnTwo(clicker, app, first, second);
@@ -143,6 +167,7 @@ static int Soak(string outputName, string quietName, int minutes)
     Thread.Sleep(800);
     var gaps = new List<double>();
     var (first, second) = (Find(outputName), Find(quietName));
+    var dropouts = 0;
     using (var graph = PlayOnTwo(clicker, app, first, second))
     {
         var clock = Stopwatch.StartNew();
@@ -161,13 +186,14 @@ static int Soak(string outputName, string quietName, int minutes)
             }
 
             gaps.Add(graph.LatencyTo(first) - graph.LatencyTo(second));
+            dropouts = graph.TimesEmpty;
             self.Refresh();
-            Console.WriteLine($"minute {minute,3}  apart {gaps[^1]:F1} ms, heard {apart.Average():F1} ms  memory {GC.GetTotalMemory(true) / 1024} KB managed, {self.PrivateMemorySize64 / 1048576} MB private");
+            Console.WriteLine($"minute {minute,3}  apart {gaps[^1]:F1} ms, heard {apart.Average():F1} ms  dropouts {dropouts}  memory {GC.GetTotalMemory(true) / 1024} KB managed, {self.PrivateMemorySize64 / 1048576} MB private");
         }
     }
 
-    var steady = gaps.Max() - gaps.Min() < 10 && gaps.All(g => Math.Abs(g - 150) < 10);
-    Console.WriteLine($"{(steady ? "PASS" : "FAIL")}  the gap stayed between {gaps.Min():F1} and {gaps.Max():F1} ms");
+    var steady = dropouts == 0 && gaps.Max() - gaps.Min() < 10 && gaps.All(g => Math.Abs(g - 150) < 10);
+    Console.WriteLine($"{(steady ? "PASS" : "FAIL")}  the gap stayed between {gaps.Min():F1} and {gaps.Max():F1} ms, with {dropouts} dropouts");
     clicker.StandardInput.Close();
     clicker.WaitForExit();
     return steady ? 0 : 1;
@@ -182,8 +208,8 @@ static Graph PlayOnTwo(Process clicker, string app, string first, string second)
         null,
         [new App(app, app, true, false, null, [(uint)clicker.Id])]);
     Connection To(string device, int delay) =>
-        new("test", new ResolvedSource(SourceKind.App, app), device, device, 100, delay, false, ConnectionStatus.Ok, true);
-    var plan = new Plan(ImmutableDictionary<string, RouteReport>.Empty, [To(first, 150), To(second, 0)], [], true);
+        new("test", new ResolvedSource(SourceKind.App, app), device, device, 100, delay, false, ConnectionStatus.Ok, true, Late: Timing.App + delay);
+    var plan = new Plan(ImmutableDictionary<string, RouteReport>.Empty, [To(first, 150), To(second, 0)], ImmutableSortedDictionary<string, string>.Empty, true);
 
     var graph = new Graph(() => { });
     graph.Apply(plan, world, (id, code) => Console.WriteLine($"{id} refused 0x{code:X8}"), name => Console.WriteLine($"{name} refused"));
@@ -210,7 +236,7 @@ static void RunEngine(string folder)
 static EngineLock TakeLock() =>
     EngineLock.TryTake(TimeSpan.FromSeconds(5)) ?? throw new InvalidOperationException("mixr is running. Quit it from its tray icon first.");
 
-static Engine StartEngine(string folder, string quiet, Route route, EngineLock held, out Func<StateMessage> latest)
+static Engine StartEngine(string folder, string? quiet, Route route, EngineLock held, out Func<StateMessage> latest)
 {
     WriteConfig(folder, quiet, route);
     StateMessage? last = null;
@@ -228,7 +254,7 @@ static ProcessStartInfo EngineProcess(string folder, string quiet, Route route)
     return new ProcessStartInfo(Environment.ProcessPath!, ["engine", folder]) { UseShellExecute = false };
 }
 
-static void WriteConfig(string folder, string quiet, Route route) =>
+static void WriteConfig(string folder, string? quiet, Route route) =>
     new JsonFile<Config>(Path.Combine(folder, "config.json"), Config.Empty)
         .Write(Config.Empty with { QuietDevice = quiet, Routes = [route] });
 

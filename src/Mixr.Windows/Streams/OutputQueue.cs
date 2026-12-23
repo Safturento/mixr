@@ -10,10 +10,10 @@ namespace Mixr.Windows.Streams;
 /// </summary>
 internal sealed class OutputQueue(AudioClockClient clock)
 {
-    private const double UsualMs = 70;
+    private const double UsualMs = 62;
     private const double HeadroomMs = 10;
     private const double MostBelowMs = 30;
-    private const double MostAboveMs = 5;
+    private const double MostAboveMs = 0;
     private const int BlocksToWait = 100;
 
     private readonly double _ticksPerMs = clock.Frequency / 1000.0;

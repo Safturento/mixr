@@ -1,13 +1,28 @@
 using System.Collections.Immutable;
+using System.Text.Json.Serialization;
 
 namespace Mixr.Windows;
 
 /// <param name="Path">The program file. Windows keeps the output per file, and two copies of an app can share a name.</param>
 /// <param name="Prior">The output each role had before mixr moved the app. Null follows the Windows default.</param>
-internal sealed record ParkedApp(string App, string Path, string QuietEndpointId, ImmutableArray<string?> Prior);
+/// <param name="Earlier">Where else mixr sent the app since its last complete move. Parts of it can still be there.</param>
+internal sealed record ParkedApp(
+    string App,
+    string Path,
+    [property: JsonPropertyName("quietEndpointId")] string EndpointId,
+    ImmutableArray<string?> Prior,
+    ImmutableArray<string> Earlier = default)
+{
+    /// <summary>Whether mixr chose this output. Any other one is the user's latest choice.</summary>
+    public bool IsOurs(string? endpointId) => endpointId is not null && (endpointId == EndpointId || Traces.Contains(endpointId));
+
+    /// <summary>What to remember when the next move starts.</summary>
+    [JsonIgnore]
+    public ImmutableArray<string> Traces => Earlier.IsDefault ? [] : Earlier;
+}
 
 /// <summary>
-/// Moves apps to the quiet device and back. Windows keeps the move after mixr is gone, so every move is
+/// Moves apps to another output, often the quiet device, and back. Windows keeps the move after mixr is gone, so every move is
 /// written to a file first. Whoever finds an entry there, this process or the guard, can undo it.
 /// </summary>
 internal sealed class Parking
@@ -19,26 +34,11 @@ internal sealed class Parking
 
     public IEnumerable<string> Apps => _entries.Select(e => e.App).Distinct();
 
-    public bool IsParked(string app, IReadOnlyList<uint> processes)
+    /// <summary>Whether all of the app's sound goes to this output, as far as Windows says for the processes it knows.</summary>
+    public static bool IsAt(string endpointId, IReadOnlyList<uint> processes)
     {
-        var known = false;
-        foreach (var process in processes)
-        {
-            if (AppOutputPolicy.Read(process) is not { } roles)
-            {
-                continue;
-            }
-
-            var quiet = Find(app, FileOf(process, app))?.QuietEndpointId;
-            if (quiet is null || roles.Any(role => role != quiet))
-            {
-                return false;
-            }
-
-            known = true;
-        }
-
-        return known;
+        var known = processes.Select(AppOutputPolicy.Read).Where(roles => roles is not null).ToList();
+        return known.Count > 0 && known.All(roles => roles!.All(role => role == endpointId));
     }
 
     public string? OwnOutput(string app, IEnumerable<uint> processes)
@@ -50,8 +50,8 @@ internal sealed class Parking
     }
 
     /// <param name="processes">The app's processes that have opened audio. Windows refuses to move any other.</param>
-    public bool Park(string app, IReadOnlyList<uint> processes, string quietEndpointId) =>
-        processes.GroupBy(p => FileOf(p, app)).All(copy => ParkCopy(app, copy.Key, [.. copy], quietEndpointId));
+    public bool Park(string app, IReadOnlyList<uint> processes, string endpointId) =>
+        processes.GroupBy(p => FileOf(p, app)).All(copy => ParkCopy(app, copy.Key, [.. copy], endpointId));
 
     /// <summary>Puts back the copies of the app that are running. The entry of a closed copy stays until it runs again.</summary>
     public void Release(string app, IReadOnlyList<uint> processes)
@@ -99,7 +99,7 @@ internal sealed class Parking
         var restored = true;
         for (var role = 0; role < AppOutputPolicy.RoleCount; role++)
         {
-            restored &= current[role] != entry.QuietEndpointId
+            restored &= !entry.IsOurs(current[role])
                 || AppOutputPolicy.Write(process, role, entry.Prior[role])
                 || AppOutputPolicy.Write(process, role, null);
         }
@@ -107,17 +107,8 @@ internal sealed class Parking
         return restored;
     }
 
-    private bool ParkCopy(string app, string path, IReadOnlyList<uint> processes, string quietEndpointId)
+    private bool ParkCopy(string app, string path, IReadOnlyList<uint> processes, string endpointId)
     {
-        if (Find(app, path) is { } old && old.QuietEndpointId != quietEndpointId)
-        {
-            Release(app, processes);
-            if (Find(app, path) is not null)
-            {
-                return false;
-            }
-        }
-
         foreach (var process in processes)
         {
             if (AppOutputPolicy.Read(process) is not { } current)
@@ -126,17 +117,19 @@ internal sealed class Parking
             }
 
             var entry = Find(app, path);
-            if (entry is not null && current.All(role => role == quietEndpointId))
+            if (entry?.EndpointId == endpointId && current.All(role => role == endpointId))
             {
                 return true;
             }
 
             // An output other than our own is the user's latest choice, so a restore must bring that back.
-            ImmutableArray<string?> prior = [.. current.Select((role, i) => entry is not null && role == quietEndpointId ? entry.Prior[i] : role)];
-            Save([.. _entries.Where(e => e != entry), new ParkedApp(app, path, quietEndpointId, prior)]);
-            if (AppOutputPolicy.WriteAll(process, quietEndpointId))
+            ImmutableArray<string?> prior = [.. current.Select((role, i) => entry is not null && entry.IsOurs(role) ? entry.Prior[i] : role)];
+            var moved = new ParkedApp(app, path, endpointId, prior, entry is null ? [] : [.. entry.Traces.Append(entry.EndpointId).Distinct()]);
+            Save([.. _entries.Where(e => e != entry), moved]);
+            if (AppOutputPolicy.WriteAll(process, endpointId))
             {
-                Log.Write($"parked {path}");
+                Save([.. _entries.Where(e => e != moved), moved with { Earlier = [] }]);
+                Log.Write($"moved {path} to {endpointId}");
                 return true;
             }
         }

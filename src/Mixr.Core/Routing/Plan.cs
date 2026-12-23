@@ -48,10 +48,11 @@ public enum ConnectionStatus
     Refused,
 }
 
+/// <param name="Homes">The apps mixr moves, each with the output it moves to: the quiet device, or one it plays on directly.</param>
 public sealed record Plan(
     ImmutableDictionary<string, RouteReport> Routes,
     ImmutableArray<Connection> Connections,
-    ImmutableArray<string> Parked,
+    ImmutableSortedDictionary<string, string> Homes,
     bool QuietReady);
 
 /// <param name="Tests">Whether each of the route's conditions holds, in order.</param>
@@ -72,6 +73,8 @@ public sealed record ResolvedSource(SourceKind Kind, string? Id)
 /// <param name="Only">The app should leave its own output.</param>
 /// <param name="Present">The app is open or the input is connected.</param>
 /// <param name="CoveredBy">Index of the connection that wins when the status is Covered.</param>
+/// <param name="Direct">Windows plays the app here itself, without a copy.</param>
+/// <param name="Late">Milliseconds until the sound is heard here. More than the delay when a copy cannot be ready sooner.</param>
 public sealed record Connection(
     string Route,
     ResolvedSource Source,
@@ -83,10 +86,13 @@ public sealed record Connection(
     ConnectionStatus Status,
     bool Present = false,
     bool Sounding = false,
-    int? CoveredBy = null)
+    int? CoveredBy = null,
+    bool Direct = false,
+    int Late = 0)
 {
     public const string Windows = "windows";
 
+    /// <summary>mixr plays a copy here.</summary>
     [JsonIgnore]
-    public bool Runs => Status == ConnectionStatus.Ok && Present && Route != Windows;
+    public bool Runs => Status == ConnectionStatus.Ok && Present && !Direct && Route != Windows;
 }
