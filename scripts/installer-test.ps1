@@ -423,6 +423,20 @@ try {
     Assert ((Get-RunValue 'mixr') -ieq $expectedRun) 'a reinstall with a Run value writes it for this folder'
     Assert-QuitEventClear
 
+    Step 'mixr quits when it is asked to while its window still loads'
+    foreach ($delay in 300, 1000, 2000, 4000) {
+        Start-Process -FilePath $appExe | Out-Null
+        Wait-Until 30 'mixr to start' { Get-Apps } | Out-Null
+        Start-Sleep -Milliseconds $delay
+        $quit = New-Object System.Threading.EventWaitHandle $false, 'ManualReset', 'Local\mixr-quit'
+        try {
+            $quit.Set() | Out-Null
+            Wait-Until 20 "mixr to quit $delay ms after it started" { @(Get-MixrProcesses).Count -eq 0 } | Out-Null
+        }
+        finally { $quit.Reset() | Out-Null; $quit.Dispose() }
+        Write-Host "ok  mixr quit when asked $delay ms after it started"
+    }
+
     Step 'Uninstall while the journal still has an entry: it stops and keeps mixr'
     Write-Utf8 $parkedFile $parkedJson
     Start-MixrTray

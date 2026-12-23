@@ -11,6 +11,9 @@ internal sealed class MainWindow : Form
     private const string Host = "mixr.example";
     private const string Home = $"https://{Host}/index.html";
 
+    /// <summary>WebView2 fails with this when the window is destroyed before it has finished loading.</summary>
+    private const int WindowGone = unchecked((int)0x80004004);
+
     private readonly Engine _engine;
     private readonly Action _installUpdate;
     private readonly string _browserFolder;
@@ -47,6 +50,11 @@ internal sealed class MainWindow : Form
         try
         {
             await _web.EnsureCoreWebView2Async(await CoreWebView2Environment.CreateAsync(null, _browserFolder));
+        }
+        catch (System.Runtime.InteropServices.COMException error) when (error.HResult == WindowGone)
+        {
+            // A message here would keep mixr running when it was asked to quit.
+            return;
         }
         catch (Exception error) when (error is WebView2RuntimeNotFoundException or System.Runtime.InteropServices.COMException or ObjectDisposedException or InvalidOperationException)
         {
