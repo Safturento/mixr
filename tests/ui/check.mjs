@@ -123,7 +123,7 @@ try {
   await expectText('settings explain why', await page.locator('#drawer').innerText(), 'Voicemeeter is running');
   await page.shot('settings');
   await page.locator('.src .end', { hasText: 'Spotify' }).click();
-  await expectText('an app stuck on the quiet device is pointed out', await page.locator('#drawer').innerText(), 'you cannot hear it');
+  await expectText('an app stuck on the quiet device is pointed out', await page.locator('#drawer').innerText(), 'You will stop hearing it once that device is ready');
   await page.shot('stuck-app');
   await page.getByRole('button', { name: 'Follow the Windows default instead' }).click();
   await page.waitForTimeout(150);

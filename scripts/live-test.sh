@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds the live checks in WSL and runs them on Windows. They play only inaudible clicks.
 # Usage: scripts/live-test.sh "Focusrite" "VoiceMeeter Input"
+#        scripts/live-test.sh soak "Focusrite" "VoiceMeeter Input" 30     watches drift and memory for 30 minutes
 set -euo pipefail
 cd "$(dirname "$0")/.."
 dotnet="${DOTNET:-$HOME/.dotnet/dotnet}"

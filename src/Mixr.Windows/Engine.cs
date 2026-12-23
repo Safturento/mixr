@@ -166,7 +166,7 @@ public sealed class Engine : IDisposable
         for (var attempt = 0; attempt < MaxReplans; attempt++)
         {
             (_world, var known) = _reader.Read(_editor.Config, _parking);
-            if (_editor.Rebind(known))
+            if (_editor.Rebind(known) | _editor.PickQuietDevice(_world))
             {
                 SaveSoon();
             }

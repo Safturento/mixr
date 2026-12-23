@@ -105,7 +105,7 @@ function outState(id) {
   const d = outDev(id), def = id === S.world.defaultOut;
   if (!d?.connected) return { t: 'Not connected', off: true };
   if (d.held) return { t: 'In exclusive use by another app', bad: true };
-  if (id === S.config.quietDevice) return { t: 'Quiet device, nobody hears it' };
+  if (id === S.config.quietDevice) return { t: S.world.quietBlocker ? 'Quiet device, not ready' : 'Quiet device, nobody hears it' };
   return { t: def ? 'Windows default' : 'Connected' };
 }
 
@@ -263,7 +263,7 @@ function ownOutputNote(s) {
   const own = s.kind === 'app' && S.world.apps.find(a => a.id === s.id)?.ownOutput;
   if (!own) return '';
   const lost = own === S.config.quietDevice;
-  return `<p class="note ${lost ? 'bad' : ''}">The Windows volume mixer sends ${esc(srcTitle(s))} to ${esc(devName(own))}${lost ? ', which is the quiet device, so you cannot hear it when no route plays it' : ''}. ${S.plan.parked.includes(s.id) ? 'Switch the route off to change this.' : `<button class="btn" data-act="followWindows" data-app="${esc(s.id)}">Follow the Windows default instead</button>`}</p>`;
+  return `<p class="note ${lost ? 'bad' : ''}">The Windows volume mixer sends ${esc(srcTitle(s))} to ${esc(devName(own))}${!lost ? '' : S.world.quietBlocker ? ', which is the quiet device. You will stop hearing it once that device is ready' : ', which is the quiet device, so you cannot hear it when no route plays it'}. ${S.plan.parked.includes(s.id) ? 'Switch the route off to change this.' : `<button class="btn" data-act="followWindows" data-app="${esc(s.id)}">Follow the Windows default instead</button>`}</p>`;
 }
 function outputFacts(id, chev) {
   const d = outDev(id), st = outState(id), mine = S.plan.connections.filter(c => c.dev === id && c.status !== 'inactive');

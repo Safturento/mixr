@@ -82,6 +82,24 @@ public sealed class ConfigEditor(Config initial, TimeProvider clock)
         return true;
     }
 
+    /// <summary>On a fresh config, takes the only virtual output as the quiet device. With several, the user picks.</summary>
+    public bool PickQuietDevice(World world)
+    {
+        if (Config is not { QuietDevice: null, Routes.IsEmpty: true } || CanUndo)
+        {
+            return false;
+        }
+
+        var candidates = world.Outputs.Where(o => o is { Virtual: true, Connected: true } && o.Id != world.DefaultOut).ToList();
+        if (candidates.Count != 1)
+        {
+            return false;
+        }
+
+        Config = Remember(Config with { QuietDevice = candidates[0].Id }, world);
+        return true;
+    }
+
     private static Config Change(Config config, Edit edit)
     {
         switch (edit)

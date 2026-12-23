@@ -93,6 +93,39 @@ public class ConfigTests
         Assert.Throws<JsonException>(() => Wire.Read("""{"type":"nope"}"""));
     }
 
+    [Fact]
+    public void A_fresh_config_takes_the_only_virtual_output_as_quiet_device()
+    {
+        var world = World();
+        var oneVirtual = world with { Outputs = [.. world.Outputs.Select(o => o with { Virtual = o.Id == "quiet" })] };
+        var twoVirtual = world with { Outputs = [.. world.Outputs.Select(o => o with { Virtual = o.Id is "quiet" or "cable" })] };
+
+        Assert.Equal("quiet", Picked(oneVirtual));
+        Assert.Null(Picked(twoVirtual));
+        Assert.Null(Picked(oneVirtual with { DefaultOut = "quiet" }));
+
+        static string? Picked(World world)
+        {
+            var editor = new ConfigEditor(Mixr.Core.Routing.Config.Empty, TimeProvider.System);
+            editor.PickQuietDevice(world);
+            return editor.Config.QuietDevice;
+        }
+    }
+
+    [Fact]
+    public void A_quiet_device_the_user_turned_off_stays_off()
+    {
+        var world = World();
+        world = world with { Outputs = [.. world.Outputs.Select(o => o with { Virtual = o.Id == "quiet" })] };
+        var editor = new ConfigEditor(Mixr.Core.Routing.Config.Empty, TimeProvider.System);
+        editor.PickQuietDevice(world);
+
+        editor.Apply(new Edit.SetQuietDevice(null), world);
+
+        Assert.False(editor.PickQuietDevice(world));
+        Assert.Null(editor.Config.QuietDevice);
+    }
+
     private static Route WithOfficeLevel(int level) =>
         Downstairs with { Outputs = Downstairs.Outputs.SetItem(1, new Target("office", level, 150)) };
 }

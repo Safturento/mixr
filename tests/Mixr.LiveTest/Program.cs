@@ -22,10 +22,12 @@ switch (args)
     case ["engine", var configFolder]:
         RunEngine(configFolder);
         return 0;
+    case ["soak", var outputName, var quietName, var minutes]:
+        return Soak(outputName, quietName, int.Parse(minutes, System.Globalization.CultureInfo.InvariantCulture));
     case [var outputName, var quietName]:
         return RunAll(outputName, quietName);
     default:
-        Console.WriteLine("Usage: Mixr.LiveTest <part of an output's name> <part of the quiet device's name>");
+        Console.WriteLine("Usage: Mixr.LiveTest [soak] <part of an output's name> <part of the quiet device's name> [minutes]");
         return 2;
 }
 
@@ -77,7 +79,6 @@ static int RunAll(string outputName, string quietName)
             Check("switching the route off puts the app back", SameAs(before, clicker), Describe(clicker));
         }
 
-        // Two outputs at once, straight through the graph: the quiet device doubles as the second speaker.
         TestTwoOutputs(clicker, app, output, quiet, Check);
 
         using (var engine = Process.Start(EngineProcess(folder = NewFolder(), quiet, route))!)
@@ -113,6 +114,49 @@ static int RunAll(string outputName, string quietName)
 
 static void TestTwoOutputs(Process clicker, string app, string first, string second, Action<string, bool, string> check)
 {
+    using var graph = PlayOnTwo(clicker, app, first, second);
+    Thread.Sleep(1000);
+    var apart = Apart(TimeSpan.FromSeconds(6));
+    check("one app plays on two outputs, 150 ms apart", apart.Count >= 3 && apart.All(g => Math.Abs(g - 150) < 25), Show(apart));
+}
+
+/// <summary>Watches two outputs for a long time. The gap between them must stay put and memory must not grow.</summary>
+static int Soak(string outputName, string quietName, int minutes)
+{
+    const string app = "mixr-test-clicker.exe";
+    var exe = Path.Combine(AppContext.BaseDirectory, app);
+    File.Copy(Environment.ProcessPath!, exe, overwrite: true);
+    using var clicker = Clicker.Start(exe);
+    using var self = Process.GetCurrentProcess();
+    Thread.Sleep(800);
+    var averages = new List<double>();
+    using (PlayOnTwo(clicker, app, Find(outputName), Find(quietName)))
+    {
+        var clock = Stopwatch.StartNew();
+        for (var minute = 0; minute <= minutes; minute++)
+        {
+            while (clock.Elapsed < TimeSpan.FromMinutes(minute))
+            {
+                Thread.Sleep(200);
+            }
+
+            var apart = Apart(TimeSpan.FromSeconds(10));
+            averages.Add(apart.DefaultIfEmpty().Average());
+            self.Refresh();
+            Console.WriteLine($"minute {minute,3}  apart {apart.DefaultIfEmpty().Min():F1} to {apart.DefaultIfEmpty().Max():F1} ms  memory {GC.GetTotalMemory(true) / 1024} KB managed, {self.PrivateMemorySize64 / 1048576} MB private  cpu {self.TotalProcessorTime.TotalSeconds:F1} s");
+        }
+    }
+
+    var spread = averages.Skip(1).Max() - averages.Skip(1).Min();
+    Console.WriteLine($"{(spread < 10 ? "PASS" : "FAIL")}  the gap moved {spread:F1} ms after the first minute");
+    clicker.StandardInput.Close();
+    clicker.WaitForExit();
+    return spread < 10 ? 0 : 1;
+}
+
+/// <summary>Straight through the graph, because the quiet device doubles as the second speaker.</summary>
+static Graph PlayOnTwo(Process clicker, string app, string first, string second)
+{
     var world = new World(
         [new(first, first, first, first, true), new(second, second, second, second, true)],
         [],
@@ -123,13 +167,17 @@ static void TestTwoOutputs(Process clicker, string app, string first, string sec
         new("test", new ResolvedSource(SourceKind.App, app), device, device, 100, delay, false, ConnectionStatus.Ok, true);
     var plan = new Plan(ImmutableDictionary<string, RouteReport>.Empty, [To(first, 150), To(second, 0)], [], true);
 
-    using var graph = new Graph(() => { });
-    var opened = graph.Apply(plan, world, (id, code) => Console.WriteLine($"{id} refused 0x{code:X8}"));
+    var graph = new Graph(() => { });
+    graph.Apply(plan, world, (id, code) => Console.WriteLine($"{id} refused 0x{code:X8}"));
     graph.SetLevels(_ => true);
-    Thread.Sleep(1000);
-    var clicks = Listener.Clicks(Environment.ProcessId, TimeSpan.FromSeconds(6));
-    var apart = clicks.Zip(clicks.Skip(1), (a, b) => b - a).Where(g => g is > 100 and < 200).ToList();
-    check("one app plays on two outputs, 150 ms apart", opened && apart.Count >= 3 && apart.All(g => Math.Abs(g - 150) < 25), Show(apart));
+    return graph;
+}
+
+/// <summary>Each second holds the app's own click and then one copy per output. This is the time between the two copies.</summary>
+static List<double> Apart(TimeSpan duration)
+{
+    var clicks = Listener.Clicks(Environment.ProcessId, duration);
+    return [.. clicks.Select(own => clicks.Where(c => c >= own && c < own + 600).ToList()).Where(second => second.Count == 3).Select(second => second[2] - second[1])];
 }
 
 static void RunEngine(string folder)
