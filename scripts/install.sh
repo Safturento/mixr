@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# Usage: scripts/install.sh [folder]     The default is %LOCALAPPDATA%\Programs\mixr.
+# A quick copy for development. The default folder is not the one the setup program uses,
+# so this never replaces an installed mixr and an installed mixr never replaces this.
+# Usage: scripts/install.sh [folder]     The default is %LOCALAPPDATA%\Programs\mixr-dev.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 dotnet="${DOTNET:-$HOME/.dotnet/dotnet}"
 local_app_data="$(cd /mnt/c && /mnt/c/Windows/System32/cmd.exe /c 'echo %LOCALAPPDATA%' | tr -d '\r')"
-folder="${1:-$(wslpath "$local_app_data")/Programs/mixr}"
+folder="${1:-$(wslpath "$local_app_data")/Programs/mixr-dev}"
 build=artifacts/mixr
 rm -rf "$build"
 "$dotnet" publish src/Mixr.App -c Release -v quiet --nologo -o "$build"
