@@ -132,9 +132,12 @@ public static class Planner
             return null;
         }
 
-        return world.App(connection.Source.Id!) is { Refused: true } ? ConnectionStatus.Refused
-            : connection.Only && !quietReady ? ConnectionStatus.NoQuiet
-            : null;
+        return world.App(connection.Source.Id!)?.Refusal switch
+        {
+            Refusal.Capture => ConnectionStatus.Refused,
+            Refusal.Move when connection.Only => ConnectionStatus.Refused,
+            _ => connection.Only && !quietReady ? ConnectionStatus.NoQuiet : null,
+        };
     }
 
     /// <summary>The output whose sound this source carries, if it carries one.</summary>

@@ -59,25 +59,33 @@ static int RunAll(string outputName, string quietName)
         var before = OutputOf(clicker);
         var folder = NewFolder();
         using (var held = TakeLock())
-        using (var engine = StartEngine(folder, quiet, route, held, out var states))
         {
-            WaitUntil(() => IsOn(clicker, quiet));
-            Thread.Sleep(500);
-            Check("a routed app moves to the quiet device", IsOn(clicker, quiet), Describe(clicker));
-            Check("the route reports that it is playing", states().Plan.Routes["test"].State == RouteState.Playing, states().Plan.Routes["test"].State.ToString());
+            if (new Parking().Apps.Any())
+            {
+                throw new InvalidOperationException("mixr still has an app to put back. Open that app first.");
+            }
 
-            var gaps = Gaps(Listener.Clicks(Environment.ProcessId, TimeSpan.FromSeconds(5)));
-            Check("each click is heard once more, later", gaps.Count >= 3 && gaps.All(g => g is > 150 and < 320), Show(gaps));
+            Guard.Start();
+            using (var engine = StartEngine(folder, quiet, route, held, out var states))
+            {
+                WaitUntil(() => IsOn(clicker, quiet));
+                Thread.Sleep(500);
+                Check("a routed app moves to the quiet device", IsOn(clicker, quiet), Describe(clicker));
+                Check("the route reports that it is playing", states().Plan.Routes["test"].State == RouteState.Playing, states().Plan.Routes["test"].State.ToString());
 
-            engine.Send(new Edit.PutRoute(route with { Outputs = [new(output, 100, 250)] }));
-            Thread.Sleep(1500);
-            var later = Gaps(Listener.Clicks(Environment.ProcessId, TimeSpan.FromSeconds(5)));
-            var change = later.DefaultIfEmpty().Average() - gaps.DefaultIfEmpty().Average();
-            Check("100 ms more delay is heard 100 ms later", Math.Abs(change - 100) < 15, $"{change:F1} ms");
+                var gaps = Gaps(Listener.Clicks(Environment.ProcessId, TimeSpan.FromSeconds(5)));
+                Check("each click is heard once more, later", gaps.Count >= 3 && gaps.All(g => g is > 150 and < 320), Show(gaps));
 
-            engine.Send(new Edit.PutRoute(route with { Enabled = false }));
-            WaitUntil(() => SameAs(before, clicker));
-            Check("switching the route off puts the app back", SameAs(before, clicker), Describe(clicker));
+                engine.Send(new Edit.PutRoute(route with { Outputs = [new(output, 100, 250)] }));
+                Thread.Sleep(1500);
+                var later = Gaps(Listener.Clicks(Environment.ProcessId, TimeSpan.FromSeconds(5)));
+                var change = later.DefaultIfEmpty().Average() - gaps.DefaultIfEmpty().Average();
+                Check("100 ms more delay is heard 100 ms later", Math.Abs(change - 100) < 15, $"{change:F1} ms");
+
+                engine.Send(new Edit.PutRoute(route with { Enabled = false }));
+                WaitUntil(() => SameAs(before, clicker));
+                Check("switching the route off puts the app back", SameAs(before, clicker), Describe(clicker));
+            }
         }
 
         TestTwoOutputs(clicker, app, output, quiet, Check);
@@ -118,10 +126,16 @@ static void TestTwoOutputs(Process clicker, string app, string first, string sec
     using var graph = PlayOnTwo(clicker, app, first, second);
     Thread.Sleep(1000);
     var apart = Apart(TimeSpan.FromSeconds(6));
-    check("one app plays on two outputs, 150 ms apart", apart.Count >= 3 && apart.All(g => Math.Abs(g - 150) < 25), Show(apart));
+    check("one app is heard on two outputs, 150 ms apart", apart.Count >= 3 && apart.All(g => Math.Abs(g - 150) < 25), Show(apart));
+    var byClocks = graph.LatencyTo(first) - graph.LatencyTo(second);
+    check("the clocks of both outputs agree", Math.Abs(byClocks - 150) < 10, $"{graph.LatencyTo(first):F1} - {graph.LatencyTo(second):F1} = {byClocks:F1} ms");
 }
 
 /// <summary>Watches two outputs for a long time. The gap between them must stay put and memory must not grow.</summary>
+/// <remarks>
+/// The gap comes from the clocks of the outputs. Listening only proves that both play, because Windows mixes a recorded
+/// process in 10 ms steps: the same running streams are heard 140 or 150 ms apart after the recording restarts.
+/// </remarks>
 static int Soak(string outputName, string quietName, int minutes)
 {
     const string app = "mixr-test-clicker.exe";
@@ -130,8 +144,9 @@ static int Soak(string outputName, string quietName, int minutes)
     using var clicker = Clicker.Start(exe);
     using var self = Process.GetCurrentProcess();
     Thread.Sleep(800);
-    var averages = new List<double>();
-    using (PlayOnTwo(clicker, app, Find(outputName), Find(quietName)))
+    var gaps = new List<double>();
+    var (first, second) = (Find(outputName), Find(quietName));
+    using (var graph = PlayOnTwo(clicker, app, first, second))
     {
         var clock = Stopwatch.StartNew();
         for (var minute = 0; minute <= minutes; minute++)
@@ -148,14 +163,14 @@ static int Soak(string outputName, string quietName, int minutes)
                 return 1;
             }
 
-            averages.Add(apart.Average());
+            gaps.Add(graph.LatencyTo(first) - graph.LatencyTo(second));
             self.Refresh();
-            Console.WriteLine($"minute {minute,3}  apart {apart.Min():F1} to {apart.Max():F1} ms  memory {GC.GetTotalMemory(true) / 1024} KB managed, {self.PrivateMemorySize64 / 1048576} MB private");
+            Console.WriteLine($"minute {minute,3}  apart {gaps[^1]:F1} ms, heard {apart.Average():F1} ms  memory {GC.GetTotalMemory(true) / 1024} KB managed, {self.PrivateMemorySize64 / 1048576} MB private");
         }
     }
 
-    var spread = averages.Skip(1).Max() - averages.Skip(1).Min();
-    Console.WriteLine($"{(spread < 10 ? "PASS" : "FAIL")}  the gap moved {spread:F1} ms after the first minute");
+    var spread = gaps.Max() - gaps.Min();
+    Console.WriteLine($"{(spread < 10 ? "PASS" : "FAIL")}  the gap stayed between {gaps.Min():F1} and {gaps.Max():F1} ms");
     clicker.StandardInput.Close();
     clicker.WaitForExit();
     return spread < 10 ? 0 : 1;

@@ -149,10 +149,54 @@ public class LaneTests
 
             Array.Clear(mix);
             lane.MixInto(mix);
-            gaps += i > 20 && mix.Any(s => s < 0.49f) ? 1 : 0;
+            gaps += i > 30 && mix.Any(s => s < 0.49f) ? 1 : 0;
         }
 
         Assert.Equal(0, gaps);
+    }
+
+    [Fact]
+    public void A_burst_of_late_blocks_does_not_move_the_delay()
+    {
+        var lane = new Lane(100, 1);
+        var steady = 0.0;
+        for (var i = 0; i < 400; i++)
+        {
+            var late = i is >= 200 and < 210;
+            lane.Write(Constant(late ? 2 * Block : Block, 0.5f));
+            lane.MixInto(new float[(late ? 2 * Block : Block) * 2]);
+            steady = i == 199 ? lane.BufferedMs : steady;
+        }
+
+        Assert.InRange(lane.BufferedMs, steady - 1, steady + 1);
+    }
+
+    [Fact]
+    public void A_longer_delay_does_not_replay_sound_from_before_a_pause()
+    {
+        var lane = new Lane(0, 1);
+        var mix = new float[Block * 2];
+        void Play(int blocks, float value, bool silent = false)
+        {
+            for (var i = 0; i < blocks; i++)
+            {
+                if (!silent)
+                {
+                    lane.Write(Constant(Block, value));
+                }
+
+                Array.Clear(mix);
+                lane.MixInto(mix);
+                Assert.True(value < 0 || mix.All(s => s >= 0), "Sound from before the pause came back.");
+            }
+        }
+
+        Play(300, -0.5f);
+        Play(20, -0.5f, silent: true);
+        Play(30, 0.5f);
+        lane.SetDelay(1000);
+        Play(200, 0.5f);
+        Assert.InRange(mix[0], 0.49f, 0.51f);
     }
 
     [Theory]

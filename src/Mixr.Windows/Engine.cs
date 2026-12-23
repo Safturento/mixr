@@ -116,7 +116,7 @@ public sealed class Engine : IDisposable
         using (_reader = new WindowsReader(_options.RefuseAudibleQuietDevice))
         {
             _devicesReadAt = DateTime.UtcNow;
-            while (!_stopping)
+            while (true)
             {
                 if (_inbox.TryTake(out var action, _metersWanted ? MeterStep : IdleStep))
                 {
@@ -125,6 +125,11 @@ public sealed class Engine : IDisposable
                         action();
                     }
                     while (_inbox.TryTake(out action));
+                }
+
+                if (_stopping)
+                {
+                    break;
                 }
 
                 Turn();
@@ -182,7 +187,7 @@ public sealed class Engine : IDisposable
                 _parking.Release(app, _reader.ProcessesOf(app));
             }
 
-            if (_graph.Apply(_plan, _world, _reader.MarkFault, _reader.MarkRefused))
+            if (_graph.Apply(_plan, _world, _reader.MarkFault, app => _reader.MarkRefused(app, Refusal.Capture)))
             {
                 break;
             }
@@ -215,7 +220,7 @@ public sealed class Engine : IDisposable
             // An app that is just closing was not refused.
             if (processes.Any(p => Processes.PathOf(p) is not null))
             {
-                _reader.MarkRefused(app);
+                _reader.MarkRefused(app, Refusal.Move);
             }
         }
     }
@@ -237,7 +242,7 @@ public sealed class Engine : IDisposable
             case UiMessage.FollowWindows follow when !_parking.Apps.Contains(follow.App):
                 foreach (var process in _reader.ProcessesOf(follow.App))
                 {
-                    if (AppOutputPolicy.Write(process, new string?[AppOutputPolicy.RoleCount]))
+                    if (AppOutputPolicy.WriteAll(process, null))
                     {
                         break;
                     }

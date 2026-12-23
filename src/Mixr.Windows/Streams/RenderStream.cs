@@ -34,7 +34,10 @@ internal sealed class RenderStream(string deviceId) : AudioThread($"output {devi
         client.SetEventHandle(wakeHandle);
         var render = client.AudioRenderClient;
         var capacity = client.BufferSize;
+        var clock = client.AudioClockClient;
+        var ticksPerSecond = (double)clock.Frequency;
         Fill(render, capacity);
+        long sent = capacity;
         client.Start();
 
         while (waitForAudio())
@@ -43,10 +46,24 @@ internal sealed class RenderStream(string deviceId) : AudioThread($"output {devi
             if (free > 0)
             {
                 Fill(render, free);
+                sent += free;
+                if (clock.GetPosition(out var played, out var at))
+                {
+                    var queuedMs = ((double)sent / Lane.SampleRate * 1000) - (played / ticksPerSecond * 1000);
+                    MeasureLatency((at / 10_000.0) + queuedMs, free);
+                }
             }
         }
 
         client.Stop();
+    }
+
+    private void MeasureLatency(double heardAtMs, int frames)
+    {
+        foreach (var lane in _lanes)
+        {
+            lane.MeasureLatency(heardAtMs, frames);
+        }
     }
 
     private unsafe void Fill(AudioRenderClient render, int frames)

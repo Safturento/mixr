@@ -27,12 +27,12 @@ public sealed class Lane
     private const int LookaheadFrames = 3;
     private const int FadeFrames = SampleRate / 200;
     private const int UsualBlockFrames = SampleRate / 100;
-    private const int BigBlocksToAdapt = 3;
+    private const int BlocksToJudge = 20;
     private const double MaxPacketSeconds = 0.02;
     private const int ResyncFrames = SampleRate * 80 / 1000;
     private const double CorrectionSeconds = 8;
     private const double MaxCorrection = 0.005;
-    private const double FillSmoothingSeconds = 1;
+    private const double SmoothingSeconds = 1;
 
     private readonly float[] _ring = new float[CapacityFrames * Channels];
     private readonly TimeProvider _clock;
@@ -47,8 +47,10 @@ public sealed class Lane
     private float _appliedGain;
     private int _fadePosition;
     private int _appliedTarget;
-    private int _blockFrames = UsualBlockFrames;
-    private int _bigBlocks;
+    private long _continuousFrom;
+    private int _room;
+    private int _smallestBlock = int.MaxValue;
+    private int _blocksSeen;
     private bool _flowing;
 
     public Lane(int delayMs, float gain, TimeProvider? clock = null)
@@ -69,6 +71,25 @@ public sealed class Lane
     public double Ratio { get; private set; } = 1;
 
     public double BufferedMs => (Volatile.Read(ref _written) - Volatile.Read(ref _read)) * 1000.0 / SampleRate;
+
+    /// <summary>
+    /// Time between capturing a sound and hearing it from the output, averaged over about a second. 0 before anything played.
+    /// </summary>
+    public double LatencyMs { get; private set; }
+
+    /// <summary>Tells the lane when the frame it hands out next will be heard, on the clock's time line.</summary>
+    public void MeasureLatency(double heardAtMs, int frames)
+    {
+        if (!_flowing)
+        {
+            return;
+        }
+
+        var unread = Volatile.Read(ref _written) - _read - _fraction;
+        var capturedAtMs = (Volatile.Read(ref _writtenAt) * 1000.0 / _clock.TimestampFrequency) - (unread * 1000 / SampleRate);
+        var weight = LatencyMs == 0 ? 1 : Math.Min(1, frames / (SampleRate * SmoothingSeconds));
+        LatencyMs += (heardAtMs - capturedAtMs - LatencyMs) * weight;
+    }
 
     public void SetDelay(int delayMs)
     {
@@ -97,16 +118,17 @@ public sealed class Lane
     public void MixInto(Span<float> mix)
     {
         var frames = mix.Length / Channels;
-        var target = Volatile.Read(ref _targetFrames) + RoomForBigBlocks(frames);
+        var target = Volatile.Read(ref _targetFrames) + RoomForBlocks(frames);
         var written = Volatile.Read(ref _written);
         var arrived = written + FramesSinceLastPacket();
         var fill = arrived - _read;
         var moved = target != _appliedTarget;
         _appliedTarget = target;
 
-        if (_flowing && (moved || fill > target + ResyncFrames) && arrived >= target)
+        if (_flowing && (moved || fill > target + ResyncFrames) && arrived - target >= _continuousFrom)
         {
             // The ring still holds what was already played, so a longer delay repeats a little instead of going quiet.
+            // It never goes back past a pause, or the end of the last song would play again.
             FadeOut(mix, frames, written - _read);
             StartAt(arrived - target, target);
             fill = target;
@@ -119,6 +141,7 @@ public sealed class Lane
                 return;
             }
 
+            _continuousFrom = arrived - target;
             StartAt(arrived - target, target);
             fill = target;
         }
@@ -127,6 +150,9 @@ public sealed class Lane
 
         if (written - _read < (long)Math.Ceiling(frames * Ratio) + LookaheadFrames + 1)
         {
+            // The last few frames fade out here. Left in the ring, they would open the next sound.
+            FadeOut(mix, frames, written - _read);
+            Volatile.Write(ref _read, written);
             _flowing = false;
             return;
         }
@@ -138,18 +164,20 @@ public sealed class Lane
         (long)(Math.Min(_clock.GetElapsedTime(Volatile.Read(ref _writtenAt)).TotalSeconds, MaxPacketSeconds) * SampleRate);
 
     /// <summary>
-    /// The safety margin fits devices that ask for 10 ms at a time. One that keeps asking for more gets a larger
-    /// margin. A single late block does not count, because a change of margin shifts the delay.
+    /// Extra fill for a device that always asks for more at once than the safety margin can cover. It goes by the
+    /// smallest of recent blocks, because one late block is followed by normal ones and must not move the delay.
     /// </summary>
-    private int RoomForBigBlocks(int frames)
+    private int RoomForBlocks(int frames)
     {
-        _bigBlocks = frames > _blockFrames ? _bigBlocks + 1 : 0;
-        if (_bigBlocks == BigBlocksToAdapt)
+        _smallestBlock = Math.Min(_smallestBlock, frames);
+        if (++_blocksSeen == BlocksToJudge)
         {
-            _blockFrames = frames;
+            _room = _smallestBlock > 2 * UsualBlockFrames ? _smallestBlock - UsualBlockFrames : 0;
+            _smallestBlock = int.MaxValue;
+            _blocksSeen = 0;
         }
 
-        return _blockFrames - UsualBlockFrames;
+        return _room;
     }
 
     private void StartAt(long read, int fill)
@@ -176,7 +204,7 @@ public sealed class Lane
 
     private void UpdateRatio(long fill, int target, int frames)
     {
-        var weight = Math.Min(1, frames / (SampleRate * FillSmoothingSeconds));
+        var weight = Math.Min(1, frames / (SampleRate * SmoothingSeconds));
         _smoothedFill += (fill - _smoothedFill) * weight;
         var correction = (_smoothedFill - target) / (SampleRate * CorrectionSeconds);
         Ratio = 1 + Math.Clamp(correction, -MaxCorrection, MaxCorrection);

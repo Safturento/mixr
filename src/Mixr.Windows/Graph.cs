@@ -67,6 +67,9 @@ internal sealed class Graph(Action streamFailed) : IDisposable
     /// <summary>Whether mixr can play this app right now, so that taking it off its own output is safe.</summary>
     public bool Carries(string app) => _lanes.Values.Any(l => l.Connection.Source is { Kind: SourceKind.App } source && source.Id == app);
 
+    /// <summary>Time from capture to hearing in milliseconds, by the clock of the output.</summary>
+    public double LatencyTo(string endpointId) => _lanes.Single(l => l.Key.Output == endpointId).Value.Lane.LatencyMs;
+
     /// <summary>Lets lanes be heard. A replaced app stays silent here until it has left its own output, so it never plays twice.</summary>
     public void SetLevels(Predicate<string> isParked)
     {

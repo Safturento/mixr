@@ -53,35 +53,31 @@ internal static unsafe class AppOutputPolicy
         return roles;
     }
 
-    /// <summary>Applies one endpoint id per role. Windows moves running streams at once.</summary>
-    /// <returns>False when Windows refuses, which it does for a process that never opened audio or has exited. Some roles can then be set.</returns>
-    public static bool Write(uint processId, IReadOnlyList<string?> roles)
+    /// <summary>Applies an endpoint id to one role. Null follows the default. Windows moves running streams at once.</summary>
+    /// <returns>False when Windows refuses, which it does for a process that never opened audio or has exited.</returns>
+    public static bool Write(uint processId, int role, string? endpointId)
     {
         if (!Supported)
         {
             return false;
         }
 
-        for (var role = 0; role < RoleCount; role++)
+        nint text = 0;
+        if (endpointId is not null)
         {
-            nint text = 0;
-            if (roles[role] is { } endpointId)
-            {
-                var path = DevicePrefix + endpointId + RenderSuffix;
-                Marshal.ThrowExceptionForHR(WindowsCreateString(path, path.Length, out text));
-            }
-
-            var set = (delegate* unmanaged<nint, uint, int, int, nint, int>)(*(void***)Factory)[SetSlot];
-            var result = set(Factory, processId, RenderFlow, role, text);
-            _ = WindowsDeleteString(text);
-            if (result < 0)
-            {
-                return false;
-            }
+            var path = DevicePrefix + endpointId + RenderSuffix;
+            Marshal.ThrowExceptionForHR(WindowsCreateString(path, path.Length, out text));
         }
 
-        return true;
+        var set = (delegate* unmanaged<nint, uint, int, int, nint, int>)(*(void***)Factory)[SetSlot];
+        var result = set(Factory, processId, RenderFlow, role, text);
+        _ = WindowsDeleteString(text);
+        return result >= 0;
     }
+
+    /// <returns>False when Windows refuses. Some roles can then be set.</returns>
+    public static bool WriteAll(uint processId, string? endpointId) =>
+        Enumerable.Range(0, RoleCount).All(role => Write(processId, role, endpointId));
 
     private static string? Unwrap(nint text)
     {

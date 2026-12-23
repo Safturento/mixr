@@ -62,7 +62,7 @@ internal sealed class PretendPc
                 Do("hold", "focusrite", true);
                 break;
             case "refused":
-                _world = _world with { Apps = [.. _world.Apps.Select(a => a.Id == "spotify.exe" ? a with { Refused = true } : a)] };
+                _world = _world with { Apps = [.. _world.Apps.Select(a => a.Id == "spotify.exe" ? a with { Refusal = Refusal.Capture } : a)] };
                 break;
             case "loop":
                 routes =

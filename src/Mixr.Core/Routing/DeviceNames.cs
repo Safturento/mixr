@@ -29,10 +29,11 @@ public static partial class DeviceNames
             if (!present.Contains(device.EndpointId))
             {
                 // Two devices with the same name are not guessed between: the device stays missing.
+                var twins = known.Count(k => k.Flow == device.Flow && k.PlainName == device.PlainName && !present.Contains(k.EndpointId));
                 var matches = endpoints
                     .Where(e => e.Flow == device.Flow && Plain(e.SysName) == device.PlainName && updated.All(k => k.EndpointId != e.Id))
                     .ToList();
-                if (matches.Count == 1)
+                if (matches.Count == 1 && twins == 1)
                 {
                     updated[i] = device = device with { EndpointId = matches[0].Id };
                 }
@@ -45,7 +46,13 @@ public static partial class DeviceNames
         // shows up again, the old one needs a key of its own.
         foreach (var endpoint in endpoints.Where(e => !keys.ContainsKey(e.Id)))
         {
-            keys[endpoint.Id] = known.Any(k => k.Key == endpoint.Id) ? endpoint.Id + "*" : endpoint.Id;
+            var key = endpoint.Id;
+            while (known.Any(k => k.Key == key))
+            {
+                key += "*";
+            }
+
+            keys[endpoint.Id] = key;
         }
 
         var devices = endpoints.ToLookup(e => e.Flow, e => ToDevice(e, endpoints, keys));

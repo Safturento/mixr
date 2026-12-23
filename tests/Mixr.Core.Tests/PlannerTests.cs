@@ -84,10 +84,23 @@ public class PlannerTests
     }
 
     [Fact]
+    public void An_app_that_cannot_be_moved_can_still_be_copied()
+    {
+        var world = World();
+        world = world with { Apps = [.. world.Apps.Select(a => a with { Refusal = Refusal.Move })] };
+        var adds = Downstairs with { Id = "adds", Only = false, Outputs = [new("edifier", 60, 0)] };
+
+        var plan = Planner.Build(Config(Downstairs, adds), world);
+
+        Assert.Equal(RouteState.Stuck, plan.Routes["downstairs"].State);
+        Assert.Equal([("adds", "edifier", 0), ("windows", "office", 0)], Heard(plan, "spotify.exe"));
+    }
+
+    [Fact]
     public void An_app_windows_will_not_hand_over_stays_where_it_is()
     {
         var world = World();
-        world = world with { Apps = [.. world.Apps.Select(a => a with { Refused = a.Id == "spotify.exe" })] };
+        world = world with { Apps = [.. world.Apps.Select(a => a with { Refusal = a.Id == "spotify.exe" ? Refusal.Capture : Refusal.None })] };
 
         var plan = Planner.Build(Config(Downstairs), world);
 

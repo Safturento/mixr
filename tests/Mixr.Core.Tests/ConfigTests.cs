@@ -89,8 +89,8 @@ public class ConfigTests
 
         var (_, inputs, _) = DeviceNames.Identify([only], [one, one with { Key = "two", EndpointId = "old-2" }]);
 
-        Assert.Single(inputs, d => d.EndpointId == "new");
-        Assert.Single(inputs, d => !d.Connected);
+        Assert.Equal("new", inputs.Single(d => d.Connected).Id);
+        Assert.Equal(["one", "two"], inputs.Where(d => !d.Connected).Select(d => d.Id));
     }
 
     [Fact]

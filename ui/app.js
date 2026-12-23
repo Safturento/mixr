@@ -461,7 +461,7 @@ function narrate(was, now) {
 
 function receive(msg) {
   if (msg.type === 'state') {
-    if (msg.seq < sent && Date.now() - sentAt < 1000) return; // Older than an edit made here. A newer one follows.
+    if (msg.seq < sent && Date.now() - sentAt < 10000) return; // Older than an edit made here. A newer one follows.
     for (const c of msg.plan.connections) Object.assign(c, { src: c.source.key, dev: c.device, by: msg.plan.connections[c.coveredBy] });
     const was = S;
     S = msg;
