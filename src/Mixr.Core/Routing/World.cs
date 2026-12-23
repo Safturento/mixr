@@ -45,4 +45,12 @@ public sealed record Device(
 /// <param name="Muted">Muted or at zero in the Windows mixer. Its capture is silent too.</param>
 /// <param name="OwnOutput">The output chosen for this app in Windows settings, or null when it follows the default.</param>
 /// <param name="Roots">The top process of each running copy. Capturing one includes its child processes.</param>
-public sealed record App(string Id, string Name, bool Playing, bool Muted, string? OwnOutput, ImmutableArray<uint> Roots);
+/// <param name="Refused">Windows just refused to let mixr capture or move this app.</param>
+public sealed record App(
+    string Id,
+    string Name,
+    bool Playing,
+    bool Muted,
+    string? OwnOutput,
+    ImmutableArray<uint> Roots,
+    bool Refused = false);

@@ -27,7 +27,7 @@ internal sealed class MainWindow : Form
         AutoScaleMode = AutoScaleMode.Dpi;
         StartPosition = FormStartPosition.CenterScreen;
         ClientSize = new Size(1100, 760);
-        MinimumSize = new Size(820, 600);
+        MinimumSize = SizeFromClientSize(new Size(820, 600));
         BackColor = Application.IsDarkModeEnabled ? Color.FromArgb(0x26, 0x30, 0x2e) : Color.FromArgb(0xd3, 0xda, 0xd8);
         _web.DefaultBackgroundColor = BackColor;
         Controls.Add(_web);

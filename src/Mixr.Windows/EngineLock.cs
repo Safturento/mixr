@@ -1,30 +1,34 @@
-using System.Security.Cryptography;
-using System.Text;
-
 namespace Mixr.Windows;
 
-/// <summary>Lets one process at a time move apps for a given config folder.</summary>
+/// <summary>Lets one process at a time move apps. Windows frees the lock when that process ends.</summary>
 public sealed class EngineLock : IDisposable
 {
+    private static readonly TimeSpan RetryInterval = TimeSpan.FromMilliseconds(100);
+
     private readonly FileStream _file;
 
     private EngineLock(FileStream file) => _file = file;
 
-    /// <summary>A name for other system-wide objects tied to the same folder.</summary>
-    public static string NameFor(string folder, string purpose) =>
-        $@"Local\mixr-{purpose}-{Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(folder.ToLowerInvariant())))[..16]}";
-
-    /// <summary>Returns null while another process holds the lock. Windows frees it when that process ends.</summary>
-    public static EngineLock? TryTake(string folder)
+    /// <param name="patience">How long to keep trying. A guard holds the lock for a moment each second.</param>
+    /// <returns>Null while another process holds the lock.</returns>
+    public static EngineLock? TryTake(TimeSpan patience = default)
     {
-        try
+        Directory.CreateDirectory(AppFolder.Path);
+        var giveUpAt = DateTime.UtcNow + patience;
+        while (true)
         {
-            Directory.CreateDirectory(folder);
-            return new(new FileStream(Path.Combine(folder, "engine.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None));
-        }
-        catch (IOException)
-        {
-            return null;
+            try
+            {
+                return new(new FileStream(Path.Combine(AppFolder.Path, "engine.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None));
+            }
+            catch (IOException) when (DateTime.UtcNow < giveUpAt)
+            {
+                Thread.Sleep(RetryInterval);
+            }
+            catch (IOException)
+            {
+                return null;
+            }
         }
     }
 

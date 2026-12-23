@@ -19,6 +19,9 @@ namespace Mixr.Core;
 [JsonDerivedType(typeof(Edit.Undo), "undo")]
 public abstract record UiMessage
 {
+    /// <summary>Counts the window's messages. The tray leaves it at zero.</summary>
+    public int Seq { get; init; }
+
     /// <summary>Asks for a first state message.</summary>
     public sealed record Ready : UiMessage;
 
@@ -29,7 +32,8 @@ public abstract record UiMessage
 }
 
 /// <summary>Everything the UI draws. Always sent whole, so a missed message is repaired by the next.</summary>
-public sealed record StateMessage(Config Config, World World, Plan Plan, bool CanUndo, bool Autostart, string Type = "state");
+/// <param name="Seq">The last window message this state includes. The window skips states older than its own edits.</param>
+public sealed record StateMessage(Config Config, World World, Plan Plan, bool CanUndo, bool Autostart, int Seq, string Type = "state");
 
 /// <summary>Loudness by source key and by output key, 0 to 1.</summary>
 public sealed record MetersMessage(ImmutableDictionary<string, float> Sources, ImmutableDictionary<string, float> Outputs, string Type = "meters");

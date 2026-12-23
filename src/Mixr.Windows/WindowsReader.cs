@@ -11,12 +11,14 @@ internal sealed class WindowsReader : IDisposable
 {
     private static readonly PropertyKey EnumeratorName = new(new Guid("a45c254e-df1c-4efd-8020-67d146a850e0"), 24);
     private static readonly TimeSpan RetryHeld = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan RetryRefused = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan StillPlaying = TimeSpan.FromSeconds(2);
 
     private readonly MMDeviceEnumerator _enumerator = new();
     private readonly bool _refuseAudibleQuietDevice;
     private readonly Dictionary<string, Fault> _faults = [];
     private readonly Dictionary<string, SeenApp> _seen = [];
+    private readonly Dictionary<string, DateTime> _refusedAt = [];
 
     private List<Endpoint> _endpoints = [];
     private Dictionary<string, MMDevice> _active = [];
@@ -74,6 +76,13 @@ internal sealed class WindowsReader : IDisposable
     /// <summary>Remembers that a device refused to open, so the next plan works around it.</summary>
     public void MarkFault(string endpointId, int code) => _faults[endpointId] = new Fault(code, DateTime.UtcNow);
 
+    /// <summary>Remembers that Windows would not hand over an app, so the next plan leaves it alone for a while.</summary>
+    public void MarkRefused(string app)
+    {
+        Log.Write($"Windows does not let mixr capture or move {app}");
+        _refusedAt[app] = DateTime.UtcNow;
+    }
+
     public (World World, ImmutableArray<KnownDevice> Known) Read(Config config, Parking parking)
     {
         RetryFaults();
@@ -113,7 +122,11 @@ internal sealed class WindowsReader : IDisposable
     }
 
     public IReadOnlyList<uint> ProcessesOf(string app) =>
-        [.. _sessions.Where(s => s.App == app).Select(s => s.Process).Union(Processes.Running(app))];
+        [.. AudioProcessesOf(app).Union(Processes.Running(app))];
+
+    /// <summary>The app's processes that have opened audio.</summary>
+    public IReadOnlyList<uint> AudioProcessesOf(string app) =>
+        [.. _sessions.Where(s => s.App == app).Select(s => s.Process).Distinct()];
 
     public void Dispose() => _enumerator.Dispose();
 
@@ -234,7 +247,8 @@ internal sealed class WindowsReader : IDisposable
                 now - seen.LastLoud < StillPlaying,
                 sessions.Count > 0 && sessions.All(s => Quietly(() => s.Control.SimpleAudioVolume is { } v && (v.Mute || v.Volume == 0))),
                 keyOf(parking.OwnOutput(id, ProcessesOf(id))),
-                roots);
+                roots,
+                now - _refusedAt.GetValueOrDefault(id) < RetryRefused);
         }
     }
 

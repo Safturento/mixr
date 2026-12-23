@@ -7,7 +7,7 @@ using NAudio.CoreAudioApi;
 
 namespace Mixr.Windows;
 
-public sealed record EngineOptions(string Folder)
+public sealed record EngineOptions(string ConfigFolder)
 {
     /// <summary>Off only in tests, which use tones too quiet to hear.</summary>
     public bool RefuseAudibleQuietDevice { get; init; } = true;
@@ -27,6 +27,7 @@ public sealed class Engine : IDisposable
     private const int MaxReplans = 4;
 
     private readonly EngineOptions _options;
+    private readonly bool _firstRun;
     private readonly BlockingCollection<Action> _inbox = [];
     private readonly Thread _thread;
     private readonly JsonFile<Config> _file;
@@ -42,18 +43,21 @@ public sealed class Engine : IDisposable
     private DateTime? _saveAt;
     private DateTime _lastStep;
     private string? _lastState;
+    private int _seq;
     private bool _stepNow = true;
     private bool _stopping;
     private volatile bool _metersWanted;
 
-    /// <param name="engineLock">Proof that no other process moves apps for this folder. The engine keeps it.</param>
+    /// <param name="engineLock">Proof that no other process moves apps. Hold it for as long as the engine lives.</param>
     public Engine(EngineOptions options, EngineLock engineLock)
     {
         ArgumentNullException.ThrowIfNull(engineLock);
         _options = options;
-        _file = new(Path.Combine(options.Folder, "config.json"), Config.Empty);
+        var path = Path.Combine(options.ConfigFolder, "config.json");
+        _firstRun = !File.Exists(path);
+        _file = new(path, Config.Empty);
         _editor = new(_file.Read(), TimeProvider.System);
-        _parking = new(options.Folder);
+        _parking = new();
         _graph = new(() => Post(() => _stepNow = true));
         _thread = new Thread(Run) { Name = "engine" };
         GCSettings.LatencyMode = GCLatencyMode.SustainedLowLatency;
@@ -166,7 +170,7 @@ public sealed class Engine : IDisposable
         for (var attempt = 0; attempt < MaxReplans; attempt++)
         {
             (_world, var known) = _reader.Read(_editor.Config, _parking);
-            if (_editor.Rebind(known) | _editor.PickQuietDevice(_world))
+            if (_editor.Rebind(known) | (_firstRun && _editor.PickQuietDevice(_world)))
             {
                 SaveSoon();
             }
@@ -178,17 +182,17 @@ public sealed class Engine : IDisposable
                 _parking.Release(app, _reader.ProcessesOf(app));
             }
 
-            if (_graph.Apply(_plan, _world, _reader.MarkFault))
+            if (_graph.Apply(_plan, _world, _reader.MarkFault, _reader.MarkRefused))
             {
                 break;
             }
         }
 
         MoveApps();
-        _graph.SetLevels(app => _parking.IsParked(app, _reader.ProcessesOf(app)));
+        _graph.SetLevels(app => _parking.IsParked(app, _reader.AudioProcessesOf(app)));
     }
 
-    /// <summary>Parks the planned apps, and puts back any that mixr cannot play after all.</summary>
+    /// <summary>Parks the planned apps, and puts back any that mixr cannot play or Windows will not move.</summary>
     private void MoveApps()
     {
         if (_world.Output(_editor.Config.QuietDevice) is not { } quiet)
@@ -198,19 +202,31 @@ public sealed class Engine : IDisposable
 
         foreach (var app in _plan.Parked)
         {
-            if (_graph.Carries(app))
+            // Until the app opens audio there is nothing to move.
+            var processes = _reader.AudioProcessesOf(app);
+            if (_graph.Carries(app) && (processes.Count == 0 || _parking.Park(app, processes, quiet.EndpointId)))
             {
-                _parking.Park(app, _reader.ProcessesOf(app), quiet.EndpointId);
+                continue;
             }
-            else
+
+            _parking.Release(app, _reader.ProcessesOf(app));
+            _stepNow = true;
+
+            // An app that is just closing was not refused.
+            if (processes.Any(p => Processes.PathOf(p) is not null))
             {
-                _parking.Release(app, _reader.ProcessesOf(app));
+                _reader.MarkRefused(app);
             }
         }
     }
 
     private void Handle(UiMessage message)
     {
+        if (message.Seq > 0)
+        {
+            _seq = message.Seq;
+        }
+
         switch (message)
         {
             case Edit edit:
@@ -243,7 +259,8 @@ public sealed class Engine : IDisposable
 
     private void Publish()
     {
-        var state = new StateMessage(_editor.Config, _world, _plan, _editor.CanUndo, Autostart.IsOn);
+        var plan = _plan with { Parked = [.. _plan.Parked.Intersect(_parking.Apps)] };
+        var state = new StateMessage(_editor.Config, _world, plan, _editor.CanUndo, Autostart.IsOn, _seq);
         var text = Wire.Write(state);
         if (text != _lastState)
         {

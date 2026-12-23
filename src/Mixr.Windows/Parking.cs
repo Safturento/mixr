@@ -2,8 +2,9 @@ using System.Collections.Immutable;
 
 namespace Mixr.Windows;
 
+/// <param name="Path">The program file. Windows keeps the output per file, and two copies of an app can share a name.</param>
 /// <param name="Prior">The output each role had before mixr moved the app. Null follows the Windows default.</param>
-internal sealed record ParkedApp(string App, string QuietEndpointId, ImmutableArray<string?> Prior);
+internal sealed record ParkedApp(string App, string Path, string QuietEndpointId, ImmutableArray<string?> Prior);
 
 /// <summary>
 /// Moves apps to the quiet device and back. Windows keeps the move after mixr is gone, so every move is
@@ -11,92 +12,56 @@ internal sealed record ParkedApp(string App, string QuietEndpointId, ImmutableAr
 /// </summary>
 internal sealed class Parking
 {
-    private readonly JsonFile<ImmutableArray<ParkedApp>> _file;
+    private static readonly string?[] FollowDefault = new string?[AppOutputPolicy.RoleCount];
+
+    private readonly JsonFile<ImmutableArray<ParkedApp>> _file = new(Path.Combine(AppFolder.Path, "parked.json"), []);
     private ImmutableArray<ParkedApp> _entries;
 
-    public Parking(string folder)
-    {
-        _file = new(Path.Combine(folder, "parked.json"), []);
-        _entries = _file.Read();
-    }
+    public Parking() => _entries = _file.Read();
 
     /// <summary>Apps that are on the quiet device because of mixr, including closed ones Windows would put back there.</summary>
-    public IEnumerable<string> Apps => _entries.Select(e => e.App);
+    public IEnumerable<string> Apps => _entries.Select(e => e.App).Distinct();
 
-    /// <summary>Whether the app is on the quiet device now, checked with Windows.</summary>
-    public bool IsParked(string app, IEnumerable<uint> processes) =>
-        Find(app) is { } entry && processes.Any(p => IsOn(p, entry.QuietEndpointId));
+    /// <summary>Whether all of the app's sound goes to the quiet device now, checked with Windows.</summary>
+    /// <param name="processes">The app's processes that have opened audio.</param>
+    public bool IsParked(string app, IReadOnlyList<uint> processes) =>
+        processes.Count > 0
+        && processes.All(p => Find(app, FileOf(p, app)) is { } entry
+            && AppOutputPolicy.Read(p) is { } roles
+            && roles.All(role => role == entry.QuietEndpointId));
 
     /// <summary>The output the app has when mixr leaves it alone. Null follows the Windows default.</summary>
     public string? OwnOutput(string app, IEnumerable<uint> processes)
     {
         const int multimedia = 1;
-        if (Find(app) is { } entry)
-        {
-            return entry.Prior[multimedia];
-        }
-
-        return AppOutputPolicy.Supported
-            ? processes.Select(AppOutputPolicy.Read).FirstOrDefault(roles => roles is not null)?[multimedia]
-            : null;
+        return _entries.FirstOrDefault(e => e.App == app) is { } entry
+            ? entry.Prior[multimedia]
+            : processes.Select(AppOutputPolicy.Read).FirstOrDefault(roles => roles is not null)?[multimedia];
     }
 
     /// <summary>Moves the app to the quiet device. Safe to repeat.</summary>
-    /// <returns>False when Windows refuses, for example because the app has not opened audio yet.</returns>
-    public bool Park(string app, IReadOnlyList<uint> processes, string quietEndpointId)
-    {
-        foreach (var process in processes)
-        {
-            if (AppOutputPolicy.Read(process) is not { } current)
-            {
-                continue;
-            }
-
-            var entry = Find(app);
-            if (entry?.QuietEndpointId == quietEndpointId && current.All(role => role == quietEndpointId))
-            {
-                return true;
-            }
-
-            // Another value than our own is the user's latest choice, so that is what a restore must bring back.
-            var prior = current.Select((role, i) => entry is not null && role == entry.QuietEndpointId ? entry.Prior[i] : role);
-            Save([.. _entries.Where(e => e.App != app), new ParkedApp(app, quietEndpointId, [.. prior])]);
-            if (AppOutputPolicy.Write(process, [quietEndpointId, quietEndpointId, quietEndpointId]))
-            {
-                Log.Write($"parked {app}");
-                return true;
-            }
-        }
-
-        return false;
-    }
+    /// <param name="processes">The app's processes that have opened audio. Windows refuses to move any other.</param>
+    /// <returns>False when Windows refuses. Part of the app can then be on the quiet device, so release it.</returns>
+    public bool Park(string app, IReadOnlyList<uint> processes, string quietEndpointId) =>
+        processes.GroupBy(p => FileOf(p, app)).All(copy => ParkCopy(app, copy.Key, [.. copy], quietEndpointId));
 
     /// <summary>Puts the app back where it was. Safe to repeat.</summary>
-    /// <returns>False when the app is closed. The entry then stays until the app runs again.</returns>
-    public bool Release(string app, IEnumerable<uint> processes)
+    /// <returns>False when a copy of the app is closed. Its entry then stays until it runs again.</returns>
+    public bool Release(string app, IReadOnlyList<uint> processes)
     {
-        if (Find(app) is not { } entry)
+        var running = processes.ToLookup(p => FileOf(p, app));
+        foreach (var entry in _entries.Where(e => e.App == app).ToList())
         {
-            return true;
-        }
-
-        foreach (var process in processes)
-        {
-            if (AppOutputPolicy.Read(process) is not { } current)
+            // An update can move a program to another folder. Nothing will start from the old file again.
+            var replaced = running.Count > 0 && !running.Contains(entry.Path) && !File.Exists(entry.Path);
+            if (replaced || running[entry.Path].Any(process => Restore(process, entry)))
             {
-                continue;
-            }
-
-            var restored = current.Select((role, i) => role == entry.QuietEndpointId ? entry.Prior[i] : role).ToArray();
-            if (AppOutputPolicy.Write(process, restored))
-            {
-                Save([.. _entries.Where(e => e.App != app)]);
-                Log.Write($"put {app} back");
-                return true;
+                Save(_entries.Remove(entry));
+                Log.Write($"put {entry.Path} back");
             }
         }
 
-        return false;
+        return !Apps.Contains(app);
     }
 
     /// <summary>Puts back every app that is running.</summary>
@@ -111,20 +76,77 @@ internal sealed class Parking
         var processes = Processes.Snapshot();
         foreach (var app in Apps.ToList())
         {
-            Release(app, processes.Running(app));
+            Release(app, [.. processes.Running(app)]);
         }
 
         return _entries.IsEmpty;
     }
 
-    private static bool IsOn(uint process, string endpointId) =>
-        AppOutputPolicy.Read(process) is { } roles && roles.All(role => role == endpointId);
+    private static string FileOf(uint process, string app) => Processes.PathOf(process) ?? app;
 
-    private ParkedApp? Find(string app) => _entries.FirstOrDefault(e => e.App == app);
+    private static bool Restore(uint process, ParkedApp entry)
+    {
+        if (AppOutputPolicy.Read(process) is not { } current)
+        {
+            return false;
+        }
+
+        // A role the user changed meanwhile stays as it is. When the old output is gone for good, the default is better than silence.
+        var restored = current.Select((role, i) => role == entry.QuietEndpointId ? entry.Prior[i] : role).ToArray();
+        return AppOutputPolicy.Write(process, restored) || AppOutputPolicy.Write(process, FollowDefault);
+    }
+
+    private bool ParkCopy(string app, string path, IReadOnlyList<uint> processes, string quietEndpointId)
+    {
+        if (Find(app, path) is { } old && old.QuietEndpointId != quietEndpointId)
+        {
+            Release(app, processes);
+            if (Find(app, path) is not null)
+            {
+                return false;
+            }
+        }
+
+        foreach (var process in processes)
+        {
+            if (AppOutputPolicy.Read(process) is not { } current)
+            {
+                continue;
+            }
+
+            var entry = Find(app, path);
+            if (entry is not null && current.All(role => role == quietEndpointId))
+            {
+                return true;
+            }
+
+            // Another value than our own is the user's latest choice, so that is what a restore must bring back.
+            ImmutableArray<string?> prior = [.. current.Select((role, i) => entry is not null && role == quietEndpointId ? entry.Prior[i] : role)];
+            Save([.. _entries.Where(e => e != entry), new ParkedApp(app, path, quietEndpointId, prior)]);
+            if (AppOutputPolicy.Write(process, [quietEndpointId, quietEndpointId, quietEndpointId]))
+            {
+                Log.Write($"parked {path}");
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private ParkedApp? Find(string app, string path) => _entries.FirstOrDefault(e => e.App == app && e.Path == path);
 
     private void Save(ImmutableArray<ParkedApp> entries)
     {
+        if (!entries.IsEmpty)
+        {
+            Autostart.SetRecovery(true);
+        }
+
         _file.Write(entries);
         _entries = entries;
+        if (entries.IsEmpty)
+        {
+            Autostart.SetRecovery(false);
+        }
     }
 }

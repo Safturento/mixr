@@ -30,7 +30,7 @@ public static partial class DeviceNames
             {
                 // Two devices with the same name are not guessed between: the device stays missing.
                 var matches = endpoints
-                    .Where(e => e.Flow == device.Flow && Plain(e.SysName) == device.PlainName && known.All(k => k.EndpointId != e.Id))
+                    .Where(e => e.Flow == device.Flow && Plain(e.SysName) == device.PlainName && updated.All(k => k.EndpointId != e.Id))
                     .ToList();
                 if (matches.Count == 1)
                 {
@@ -39,6 +39,13 @@ public static partial class DeviceNames
             }
 
             keys.TryAdd(device.EndpointId, device.Key);
+        }
+
+        // The first id of a device doubles as its key. When that device moved on to a new id and the old one
+        // shows up again, the old one needs a key of its own.
+        foreach (var endpoint in endpoints.Where(e => !keys.ContainsKey(e.Id)))
+        {
+            keys[endpoint.Id] = known.Any(k => k.Key == endpoint.Id) ? endpoint.Id + "*" : endpoint.Id;
         }
 
         var devices = endpoints.ToLookup(e => e.Flow, e => ToDevice(e, endpoints, keys));
@@ -57,7 +64,7 @@ public static partial class DeviceNames
         var ambiguous = all.Any(o => o != endpoint && o.Flow == endpoint.Flow && Plain(o.Hardware) == shortName);
         var isVirtual = IsVirtual(endpoint);
         return new Device(
-            keys.GetValueOrDefault(endpoint.Id, endpoint.Id),
+            keys[endpoint.Id],
             endpoint.Id,
             endpoint.SysName,
             ambiguous ? plain : shortName,
@@ -73,7 +80,7 @@ public static partial class DeviceNames
     {
         var twins = all.Where(e => e.Hardware == input.Hardware).ToLookup(e => e.Flow);
         return twins[Flow.Output].Count() == 1 && twins[Flow.Input].Count() == 1
-            ? keys.GetValueOrDefault(twins[Flow.Output].Single().Id, twins[Flow.Output].Single().Id)
+            ? keys[twins[Flow.Output].Single().Id]
             : null;
     }
 

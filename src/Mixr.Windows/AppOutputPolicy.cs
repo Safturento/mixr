@@ -32,6 +32,11 @@ internal static unsafe class AppOutputPolicy
     /// <summary>Returns the endpoint ids chosen for this app by role, null meaning it follows the default. Null when Windows refuses.</summary>
     public static string?[]? Read(uint processId)
     {
+        if (!Supported)
+        {
+            return null;
+        }
+
         var roles = new string?[RoleCount];
         for (var role = 0; role < RoleCount; role++)
         {
@@ -49,9 +54,14 @@ internal static unsafe class AppOutputPolicy
     }
 
     /// <summary>Applies one endpoint id per role. Windows moves running streams at once.</summary>
-    /// <returns>False when Windows refuses, which it does for a process that never opened audio or has exited.</returns>
+    /// <returns>False when Windows refuses, which it does for a process that never opened audio or has exited. Some roles can then be set.</returns>
     public static bool Write(uint processId, IReadOnlyList<string?> roles)
     {
+        if (!Supported)
+        {
+            return false;
+        }
+
         for (var role = 0; role < RoleCount; role++)
         {
             nint text = 0;

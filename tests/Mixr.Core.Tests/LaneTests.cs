@@ -94,6 +94,94 @@ public class LaneTests
     }
 
     [Fact]
+    public void Delay_does_not_move_when_packets_slide_past_the_output()
+    {
+        // The source clock runs 0.01 % fast, as real devices do, so its packets cross the output's blocks every 100 seconds.
+        var clock = new ManualClock();
+        var lane = new Lane(0, 1, clock);
+        var mix = new float[Block * 2];
+        var delays = new List<double>();
+        double nextPacket = 3;
+        long sent = 0;
+        for (var block = 0; block < 100 * 400; block++)
+        {
+            var now = block * 10.0;
+            while (nextPacket <= now)
+            {
+                clock.Milliseconds = nextPacket;
+                var packet = new float[Block * 2];
+                for (var i = 0; i < Block; i++, sent++)
+                {
+                    packet[2 * i] = packet[(2 * i) + 1] = (float)(sent * (10 / 1.0001) / Block / 100_000);
+                }
+
+                lane.Write(packet);
+                nextPacket += 10 / 1.0001;
+            }
+
+            clock.Milliseconds = now;
+            Array.Clear(mix);
+            lane.MixInto(mix);
+            if (block > 100 * 60)
+            {
+                // The signal is its own send time, so the difference with now is the delay.
+                delays.Add(now - (mix[0] * 100_000.0));
+            }
+        }
+
+        Assert.InRange(delays.Max() - delays.Min(), 0, 1.5);
+    }
+
+    [Theory]
+    [InlineData(1_440)]
+    [InlineData(1_920)]
+    public void Plays_on_a_device_that_asks_for_large_blocks(int block)
+    {
+        var lane = new Lane(0, 1);
+        var mix = new float[block * 2];
+        var gaps = 0;
+        for (var i = 0; i < 200; i++)
+        {
+            for (var written = 0; written < block; written += Block)
+            {
+                lane.Write(Constant(Math.Min(Block, block - written), 0.5f));
+            }
+
+            Array.Clear(mix);
+            lane.MixInto(mix);
+            gaps += i > 20 && mix.Any(s => s < 0.49f) ? 1 : 0;
+        }
+
+        Assert.Equal(0, gaps);
+    }
+
+    [Theory]
+    [InlineData(150, 155)]
+    [InlineData(155, 150)]
+    [InlineData(0, 400)]
+    public void Changing_the_delay_leaves_no_gap(int before, int after)
+    {
+        var lane = new Lane(before, 1);
+        var mix = new float[Block * 2];
+        var silent = 0;
+        for (var i = 0; i < 200; i++)
+        {
+            if (i == 100)
+            {
+                lane.SetDelay(after);
+            }
+
+            lane.Write(Constant(Block, 0.5f));
+            Array.Clear(mix);
+            lane.MixInto(mix);
+            silent += i >= 100 ? mix.Count(s => s < 0.24f) / 2 : 0;
+        }
+
+        Assert.Equal(0, silent);
+        Assert.InRange(lane.BufferedMs, after + Lane.SafetyMs - 11, after + Lane.SafetyMs + 1);
+    }
+
+    [Fact]
     public void Limiter_keeps_quiet_sound_untouched_and_loud_sound_below_full_scale()
     {
         float[] samples = [0.5f, -0.5f, 3f, -3f];
@@ -130,6 +218,15 @@ public class LaneTests
         }
 
         return [.. output];
+    }
+
+    private sealed class ManualClock : TimeProvider
+    {
+        public double Milliseconds { get; set; }
+
+        public override long TimestampFrequency => 1_000_000;
+
+        public override long GetTimestamp() => (long)(Milliseconds * 1000);
     }
 
     private static float[] Constant(int frames, float value)

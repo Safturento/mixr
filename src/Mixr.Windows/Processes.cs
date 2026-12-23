@@ -67,7 +67,8 @@ internal sealed class Processes
         }
     }
 
-    private static string? PathOf(uint id)
+    /// <summary>The program file, or null when the process has ended.</summary>
+    public static string? PathOf(uint id)
     {
         var process = OpenProcess(QueryLimitedInformation, false, id);
         if (process == 0)

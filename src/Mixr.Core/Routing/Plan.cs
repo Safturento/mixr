@@ -51,6 +51,9 @@ public enum ConnectionStatus
 
     /// <summary>The app cannot be taken off its own output because there is no usable quiet device.</summary>
     NoQuiet,
+
+    /// <summary>Windows does not let mixr capture or move the app.</summary>
+    Refused,
 }
 
 /// <summary>What should be running. The engine makes it so and the UI draws it.</summary>

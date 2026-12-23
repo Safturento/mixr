@@ -58,7 +58,8 @@ static int RunAll(string outputName, string quietName)
         Thread.Sleep(800);
         var before = OutputOf(clicker);
         var folder = NewFolder();
-        using (var engine = StartEngine(folder, quiet, route, out var states))
+        using (var held = TakeLock())
+        using (var engine = StartEngine(folder, quiet, route, held, out var states))
         {
             WaitUntil(() => IsOn(clicker, quiet));
             Thread.Sleep(500);
@@ -141,9 +142,15 @@ static int Soak(string outputName, string quietName, int minutes)
             }
 
             var apart = Apart(TimeSpan.FromSeconds(10));
-            averages.Add(apart.DefaultIfEmpty().Average());
+            if (apart.Count < 5 || Math.Abs(apart.Average() - 150) > 25)
+            {
+                Console.WriteLine($"FAIL  minute {minute}: heard {Show(apart)}");
+                return 1;
+            }
+
+            averages.Add(apart.Average());
             self.Refresh();
-            Console.WriteLine($"minute {minute,3}  apart {apart.DefaultIfEmpty().Min():F1} to {apart.DefaultIfEmpty().Max():F1} ms  memory {GC.GetTotalMemory(true) / 1024} KB managed, {self.PrivateMemorySize64 / 1048576} MB private  cpu {self.TotalProcessorTime.TotalSeconds:F1} s");
+            Console.WriteLine($"minute {minute,3}  apart {apart.Min():F1} to {apart.Max():F1} ms  memory {GC.GetTotalMemory(true) / 1024} KB managed, {self.PrivateMemorySize64 / 1048576} MB private");
         }
     }
 
@@ -168,7 +175,7 @@ static Graph PlayOnTwo(Process clicker, string app, string first, string second)
     var plan = new Plan(ImmutableDictionary<string, RouteReport>.Empty, [To(first, 150), To(second, 0)], [], true);
 
     var graph = new Graph(() => { });
-    graph.Apply(plan, world, (id, code) => Console.WriteLine($"{id} refused 0x{code:X8}"));
+    graph.Apply(plan, world, (id, code) => Console.WriteLine($"{id} refused 0x{code:X8}"), name => Console.WriteLine($"{name} refused"));
     graph.SetLevels(_ => true);
     return graph;
 }
@@ -182,20 +189,23 @@ static List<double> Apart(TimeSpan duration)
 
 static void RunEngine(string folder)
 {
-    using var held = EngineLock.TryTake(folder)!;
-    Log.Open(folder);
-    Guard.Start(folder);
+    using var held = TakeLock();
+    Log.Open();
+    Guard.Start();
     using var engine = new Engine(new EngineOptions(folder) { RefuseAudibleQuietDevice = false }, held);
     engine.Start();
     Thread.Sleep(Timeout.Infinite);
 }
 
-static Engine StartEngine(string folder, string quiet, Route route, out Func<StateMessage> latest)
+static EngineLock TakeLock() =>
+    EngineLock.TryTake(TimeSpan.FromSeconds(5)) ?? throw new InvalidOperationException("mixr is running. Quit it from its tray icon first.");
+
+static Engine StartEngine(string folder, string quiet, Route route, EngineLock held, out Func<StateMessage> latest)
 {
     WriteConfig(folder, quiet, route);
     StateMessage? last = null;
-    Log.Open(folder);
-    var engine = new Engine(new EngineOptions(folder) { RefuseAudibleQuietDevice = false }, EngineLock.TryTake(folder)!);
+    Log.Open();
+    var engine = new Engine(new EngineOptions(folder) { RefuseAudibleQuietDevice = false }, held);
     engine.StateChanged += state => last = state;
     engine.Start();
     latest = () => last!;

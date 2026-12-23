@@ -69,6 +69,31 @@ public class ConfigTests
     }
 
     [Fact]
+    public void A_device_that_returns_after_its_twin_took_its_place_gets_a_key_of_its_own()
+    {
+        KnownDevice known = new("first-id", Flow.Input, "first-id", DeviceNames.Plain(MicName));
+        Endpoint second = new("second-id", Flow.Input, MicName, "6- ATR2500x-USB Microphone", true, false, false);
+        var (_, _, rebound) = DeviceNames.Identify([second], [known]);
+
+        var (_, inputs, _) = DeviceNames.Identify([second, second with { Id = "first-id" }], rebound);
+
+        Assert.Equal("second-id", inputs.Single(d => d.Id == "first-id").EndpointId);
+        Assert.Equal(2, inputs.Select(d => d.Id).Distinct().Count());
+    }
+
+    [Fact]
+    public void One_new_device_does_not_replace_two_missing_ones()
+    {
+        KnownDevice one = new("one", Flow.Input, "old-1", DeviceNames.Plain(MicName));
+        Endpoint only = new("new", Flow.Input, MicName, "6- ATR2500x-USB Microphone", true, false, false);
+
+        var (_, inputs, _) = DeviceNames.Identify([only], [one, one with { Key = "two", EndpointId = "old-2" }]);
+
+        Assert.Single(inputs, d => d.EndpointId == "new");
+        Assert.Single(inputs, d => !d.Connected);
+    }
+
+    [Fact]
     public void A_mentioned_device_is_remembered_after_it_disappears()
     {
         var editor = new ConfigEditor(Config(), TimeProvider.System);

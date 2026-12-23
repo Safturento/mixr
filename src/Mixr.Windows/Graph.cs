@@ -7,16 +7,18 @@ namespace Mixr.Windows;
 /// <summary>The running audio streams. <see cref="Apply"/> makes them match a plan and changes nothing when they already do.</summary>
 internal sealed class Graph(Action streamFailed) : IDisposable
 {
+    /// <summary>A lane fades within one block, and the device then plays what it already holds.</summary>
+    private static readonly TimeSpan FadeOut = TimeSpan.FromMilliseconds(60);
+
     private readonly Dictionary<Tap, CaptureStream> _taps = [];
     private readonly Dictionary<string, RenderStream> _outputs = [];
     private readonly Dictionary<(Tap Tap, string Output), RunningLane> _lanes = [];
 
-    public string Summary => $"{_taps.Count} captures, {_outputs.Count} outputs, {_lanes.Count} lanes";
-
     /// <summary>Opens, updates and closes streams to match the plan. New lanes stay silent until <see cref="SetLevels"/>.</summary>
-    /// <param name="refused">Called with the endpoint id and error of each device that would not open.</param>
+    /// <param name="deviceRefused">Called with the endpoint id and error of each device that would not open.</param>
+    /// <param name="appRefused">Called with each app that Windows would not let mixr capture.</param>
     /// <returns>False when something would not open, so the caller should plan again.</returns>
-    public bool Apply(Plan plan, World world, Action<string, int> refused)
+    public bool Apply(Plan plan, World world, Action<string, int> deviceRefused, Action<string> appRefused)
     {
         var wanted = Wanted(plan, world);
         CloseUnused(wanted.Keys);
@@ -26,17 +28,21 @@ internal sealed class Graph(Action streamFailed) : IDisposable
         {
             if (TryOpen(_outputs, key.Output, () => new RenderStream(key.Output)) is { } outputError)
             {
-                refused(key.Output, outputError);
+                deviceRefused(key.Output, outputError);
                 complete = false;
                 continue;
             }
 
             if (TryOpen(_taps, key.Tap, key.Tap.Create) is { } tapError)
             {
-                // An app that just closed is not a device problem. The next look at Windows drops it.
                 if (key.Tap.EndpointId is { } id)
                 {
-                    refused(id, tapError);
+                    deviceRefused(id, tapError);
+                    complete = false;
+                }
+                else if (Processes.PathOf(key.Tap.Process) is not null)
+                {
+                    appRefused(connection.Source.Id!);
                     complete = false;
                 }
 
@@ -152,12 +158,19 @@ internal sealed class Graph(Action streamFailed) : IDisposable
 
     private void CloseUnused(IReadOnlyCollection<(Tap Tap, string Output)> wanted)
     {
-        foreach (var key in _lanes.Keys.Except(wanted).ToList())
+        var unused = _lanes.Keys.Except(wanted).ToList();
+        if (unused.Any(key => _lanes[key].Lane.Gain > 0))
         {
-            _lanes.Remove(key);
+            unused.ForEach(key => _lanes[key].Lane.Gain = 0);
+            Thread.Sleep(FadeOut);
         }
 
-        Connect();
+        if (unused.Count > 0)
+        {
+            unused.ForEach(key => _lanes.Remove(key));
+            Connect();
+        }
+
         foreach (var id in _outputs.Keys.Except(wanted.Select(w => w.Output)).ToList())
         {
             Remove(_outputs, id);

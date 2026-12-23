@@ -9,6 +9,8 @@ const uniq = a => [...new Set(a)];
 
 let S = null, view = { sel: null, shut: false, picker: null }, eventText = '', force = false;
 const engine = connect(receive);
+let sent = 0, sentAt = 0;
+function send(message) { sentAt = Date.now(); engine.send({ ...message, seq: ++sent }); }
 
 /* Names and sentences. Status codes come from the planner; the words live here. */
 const outDev = id => S.world.outputs.find(d => d.id === id), inDev = id => S.world.inputs.find(d => d.id === id);
@@ -26,8 +28,9 @@ const failText = c => ({
   held: `another app has exclusive use of ${devName(c.dev)}`,
   loop: `${devName(c.dev)} would feed back into itself`,
   noQuiet: 'there is no quiet device ready',
+  refused: `Windows does not let mixr take the sound of ${appName(c.source.id)}`,
 }[c.status]);
-const isBroken = c => ['missing', 'held', 'loop', 'noQuiet'].includes(c.status) || (c.status === 'covered' && isBroken(c.by));
+const isBroken = c => ['missing', 'held', 'loop', 'noQuiet', 'refused'].includes(c.status) || (c.status === 'covered' && isBroken(c.by));
 
 /* What a route's or picker's "default" stands for right now. The engine decides routing; these only look things up. */
 const resolveOutput = id => id === 'default' ? S.world.defaultOut : id;
@@ -37,7 +40,7 @@ function resolveSource(ref) {
 }
 const isPresent = s => s.kind === 'app' ? S.world.apps.some(a => a.id === s.id) : !!(s.kind === 'input' ? inDev(s.id) : outDev(s.id))?.connected;
 
-const brokenIn = r => uniq(S.plan.connections.filter(c => c.route === r.id && isBroken(c)).map(c => failText(c.status === 'covered' ? c.by : c)));
+const brokenIn = (r, s = S) => uniq(s.plan.connections.filter(c => c.route === r.id && isBroken(c)).map(c => failText(c.status === 'covered' ? c.by : c)));
 
 function routeStatus(r) {
   const p = S.plan.routes[r.id], broken = brokenIn(r), word = r.match === 'any' ? 'or' : 'and';
@@ -69,7 +72,7 @@ function morph(a, b) {
     else a.insertBefore(n, cur);
   }
   while (cur) { const next = cur.nextSibling; cur.remove(); cur = next; }
-  if (a.nodeName === 'INPUT' && (force || document.activeElement !== a)) { a.type === 'radio' ? a.checked = b.hasAttribute('checked') : a.value = b.getAttribute('value') ?? ''; }
+  if (a.nodeName === 'INPUT' && (force || document.activeElement !== a)) { ['radio', 'checkbox'].includes(a.type) ? a.checked = b.hasAttribute('checked') : a.value = b.getAttribute('value') ?? ''; }
   if (a.nodeName === 'SELECT') { const i = [...a.options].findIndex(o => o.hasAttribute('selected')); a.selectedIndex = Math.max(0, i); }
 }
 function paint(el, html) { const t = el.cloneNode(false); t.innerHTML = html; morph(el, t); }
@@ -105,7 +108,7 @@ function outState(id) {
   const d = outDev(id), def = id === S.world.defaultOut;
   if (!d?.connected) return { t: 'Not connected', off: true };
   if (d.held) return { t: 'In exclusive use by another app', bad: true };
-  if (id === S.config.quietDevice) return { t: S.world.quietBlocker ? 'Quiet device, not ready' : 'Quiet device, nobody hears it' };
+  if (id === S.config.quietDevice) return S.world.quietBlocker ? { t: 'Quiet device, not ready', bad: true } : { t: 'Quiet device, nobody hears it' };
   return { t: def ? 'Windows default' : 'Connected' };
 }
 
@@ -119,25 +122,25 @@ function render() {
 
   paint($('#titlebar'), `<p id="event" role="status">${esc(eventText)}</p>
     <button class="tb" data-act="undo" ${S.canUndo ? '' : 'disabled'}>Undo</button>
-    <button class="tb" data-act="pause" aria-pressed="${config.paused}">${config.paused ? 'Routes paused' : 'Pause all routes'}</button>
-    <button class="tb" data-act="select" data-kind="settings">Settings</button>`);
+    <button class="tb ${config.paused ? 'on' : ''}" data-act="pause">${config.paused ? 'Resume all routes' : 'Pause all routes'}</button>
+    <button class="tb" data-act="select" data-kind="settings" ${isSel('settings') ? 'aria-current="true"' : ''}>Settings</button>`);
 
   const { srcs, outs } = rows();
+  const wiresAt = (key, id) => uniq(plan.connections.filter(c => c[key] === id).map(c => c.route)).length;
   paint($('.col.src'), `<h2 class="colhead">Sources</h2>` + srcs.map(s => { const st = srcState(s); return `
-    <button class="end ${st.off ? 'absent' : ''}" data-k="${esc(s.key)}" data-row="src" data-act="select" data-kind="source" data-id="${esc(s.key)}" ${isSel('source', s.key) ? 'aria-current="true"' : ''}>
+    <button class="end ${st.off ? 'absent' : ''}" style="min-height:${Math.max(46, wiresAt('src', s.key) * 12 + 8)}px" data-k="${esc(s.key)}" data-row="src" data-act="select" data-kind="source" data-id="${esc(s.key)}" ${isSel('source', s.key) ? 'aria-current="true"' : ''}>
       <span class="txt"><span class="nm">${esc(srcTitle(s))}</span><span class="st">${esc(st.t)}</span></span><span class="term"><i></i></span></button>`; }).join('')
     + (srcs.length ? '' : '<p class="note" style="text-align:right">No app is making sound.</p>'));
 
-  paint($('.col.lanes'), `<h2 class="colhead">Routes<button class="btn main" data-act="new">New route</button></h2>` + config.routes.map(r => { const st = routeStatus(r), g = plan.routes[r.id].gate; return `
+  paint($('.col.lanes'), `<div class="colhead"><h2>Routes</h2><button class="btn main" data-act="new">New route</button></div>` + config.routes.map(r => { const st = routeStatus(r), g = plan.routes[r.id].gate; return `
     <div class="lane ${g === 'off' ? 'off' : ''} ${isSel('route', r.id) ? 'cur' : ''}" data-k="${r.id}" data-lane="${r.id}" style="--cable:${cable(r.id)}">
       <span class="port l"></span><button class="sw" role="switch" aria-checked="${r.enabled}" aria-label="${esc(routeName(r))}" data-act="toggle" data-id="${r.id}"></button>
       <button class="pick" data-row="lane" data-act="select" data-kind="route" data-id="${r.id}" ${isSel('route', r.id) ? 'aria-current="true"' : ''}><span class="nm">${esc(routeName(r))}</span><span class="st ${st.bad ? 'bad' : ''}">${esc(st.t)}</span></button><span class="port r"></span></div>`; }).join('') + `
     <div class="lane windows ${isSel('windows') ? 'cur' : ''}" data-k="windows" data-lane="windows"><span class="port l"></span>
-      <button class="pick" data-row="lane" data-act="select" data-kind="windows"><span class="nm">No route</span><span class="st">Plays where Windows sends it</span></button><span class="port r"></span></div>`);
+      <button class="pick" data-row="lane" data-act="select" data-kind="windows" ${isSel('windows') ? 'aria-current="true"' : ''}><span class="nm">No route</span><span class="st">Plays where Windows sends it</span></button><span class="port r"></span></div>`);
 
-  const labelled = id => plan.connections.filter(c => c.dev === id).map(c => c.route);
-  paint($('.col.out'), `<h2 class="colhead">Outputs</h2>` + outs.map(o => { const st = outState(o.id), n = uniq(labelled(o.id)).length; return `
-    <button class="end ${st.off ? 'absent' : ''}" style="min-height:${Math.max(46, n * 18 + 4)}px" data-k="${esc(o.id)}" data-row="out" data-act="select" data-kind="output" data-id="${esc(o.id)}" ${isSel('output', o.id) ? 'aria-current="true"' : ''}>
+  paint($('.col.out'), `<h2 class="colhead">Outputs</h2>` + outs.map(o => { const st = outState(o.id), n = wiresAt('dev', o.id); return `
+    <button class="end ${st.off ? 'absent' : ''}" style="min-height:${Math.max(46, n * 20 + 4)}px" data-k="${esc(o.id)}" data-row="out" data-act="select" data-kind="output" data-id="${esc(o.id)}" ${isSel('output', o.id) ? 'aria-current="true"' : ''}>
       <span class="term"><i></i></span><span class="txt"><span class="nm">${esc(devName(o.id))}</span><span class="st ${st.bad ? 'bad' : ''}">${esc(st.t)}</span></span></button>`; }).join(''));
 
   const d = $('#drawer'); d.classList.toggle('shut', view.shut); paint(d, drawer());
@@ -155,17 +158,18 @@ function drawWires() {
   let html = '', labels = '';
   const shown = conns.filter(c => c.status !== 'inactive' || S.plan.routes[c.route].gate === 'waiting' || isSel('route', c.route));
   const seg = (g, a, b, end) => {
-    const best = g.find(c => c.sounding) ?? g.find(c => c.status === 'ok') ?? g[0], c = best;
+    const best = (end && g.find(isBroken)) ?? g.find(c => c.sounding) ?? g.find(c => c.status === 'ok') ?? g[0], c = best;
     const soft = c.status === 'inactive', broken = end && isBroken(c), covered = end && ['covered', 'already'].includes(c.status);
-    const run = end ? Math.min(96, (b.x - a.x) * .56) : 0, stop = b.x - (broken ? 26 : 0), k = b.x - run, h = (k - a.x) * .55;
+    const run = end ? Math.min(96, (b.x - a.x) * .72) : 0, stop = b.x - (broken ? 26 : 0), k = b.x - run, h = (k - a.x) * .55;
     const cls = soft || covered ? 'soft' : g.some(x => x.sounding || x.by?.sounding) ? '' : 'idle';
     const col = cable(c.route);
-    let s = `<g data-src="${esc(g.map(x => x.src).join('|'))}" data-via="${c.route}" data-dev="${esc(g.map(x => x.dev).join('|'))}"><path class="${cls}" style="stroke:${col}" d="M${a.x} ${a.y}C${a.x + h} ${a.y} ${k - h} ${b.y} ${k} ${b.y}H${stop}"/>`;
+    const ends = `data-src="${esc(g.map(x => x.src).join('|'))}" data-via="${c.route}" data-dev="${esc(g.map(x => x.dev).join('|'))}"`;
+    let s = `<g ${ends}><path class="${cls}" style="stroke:${col}" d="M${a.x} ${a.y}C${a.x + h} ${a.y} ${k - h} ${b.y} ${k} ${b.y}H${stop}"/>`;
     if (broken) s += `<path style="stroke:var(--bad);stroke-width:2.5" d="M${b.x - 20} ${b.y - 5}l10 10m0 -10l-10 10"/>`;
     else if (end) s += `<rect x="${b.x - 11}" y="${b.y - 4.5}" width="11" height="9" rx="1.5" style="fill:${soft || covered ? 'var(--ground)' : col};stroke:${col};stroke-width:${soft || covered ? 1.75 : 0}"/>`;
     if (end && c.route !== 'windows') {
-      const t = c.status === 'loop' ? 'feeds back' : c.status === 'covered' ? 'set above' : c.status === 'already' ? 'already here' : [c.level !== 100 && c.level + '%', c.delay && c.delay + ' ms'].filter(Boolean).join('  ');
-      if (t) labels += `<text ${broken ? 'style="fill:var(--bad)"' : ''} x="${b.x - (broken ? 30 : 16)}" y="${b.y - 5}" xml:space="preserve">${t}</text>`;
+      const t = c.status === 'loop' ? 'feeds back' : c.status === 'covered' ? 'set above' : c.status === 'already' ? 'already here' : broken ? '' : [c.level !== 100 && c.level + '%', c.delay && c.delay + ' ms'].filter(Boolean).join('  ');
+      if (t) labels += `<g ${ends}><text ${broken ? 'style="fill:var(--bad)"' : ''} x="${b.x - (broken ? 30 : 16)}" y="${b.y - 5}" xml:space="preserve">${t}</text></g>`;
     }
     return s + '</g>';
   };
@@ -173,34 +177,43 @@ function drawWires() {
   const left = group(c => c.src + '>' + c.route).map(g => g.filter(live)).filter(g => g.length), right = group(c => c.route + '>' + c.dev).map(g => g.filter(live)).filter(g => g.length);
   const la = spread(left, c => c.src), ra = spread(right, c => c.dev);
   for (const g of left) { const s = el('data-id', g[0].src), l = el('data-lane', g[0].route); if (s && l) { const a = mid(s, 'r'), b = mid(l, 'l'); a.y += la(g) * 12; b.x -= 5; html += seg(g, a, b, false); } }
-  for (const g of right) { const l = el('data-lane', g[0].route), o = g[0].dev && [...board.querySelectorAll('.out [data-id]')].find(e => e.dataset.id === g[0].dev); if (l && o) { const a = mid(l, 'r'), b = mid(o, 'l'); a.x += 5; b.y += ra(g) * 18; html += seg(g, a, b, true); } }
+  for (const g of right) { const l = el('data-lane', g[0].route), o = g[0].dev && [...board.querySelectorAll('.out [data-id]')].find(e => e.dataset.id === g[0].dev); if (l && o) { const a = mid(l, 'r'), b = mid(o, 'l'); a.x += 5; b.y += ra(g) * 20; html += seg(g, a, b, true); } }
   svg.innerHTML = html + labels;
+  dimOthers();
 }
+let hot = null;
 function highlight(el) {
-  const k = el?.dataset.lane ?? el?.dataset.id, side = el?.dataset.lane ? 'via' : el?.dataset.row === 'src' ? 'src' : 'dev';
-  document.querySelectorAll('#wires g').forEach(g => g.classList.toggle('dim', !!k && !g.dataset[side].split('|').includes(k)));
+  hot = el && { key: el.dataset.lane ?? el.dataset.id, side: el.dataset.lane ? 'via' : el.dataset.row === 'src' ? 'src' : 'dev' };
+  dimOthers();
 }
+function dimOthers() { document.querySelectorAll('#wires g').forEach(g => g.classList.toggle('dim', !!hot && !g.dataset[hot.side].split('|').includes(hot.key))); }
 
 /* Details panel */
 function drawer() {
-  const s = view.sel, chev = `<button class="icon" data-act="shut" aria-expanded="${!view.shut}" aria-label="${view.shut ? 'Show' : 'Hide'} details">${view.shut ? I.up : I.down}</button>`;
+  const s = view.sel, chev = `<button class="tb hide" data-act="shut" aria-expanded="${!view.shut}" aria-label="${view.shut ? 'Show' : 'Hide'} details">${view.shut ? 'Show' : 'Hide'}</button>`;
   if (view.shut) return `<div class="dhead"><span class="state">${esc(s.kind === 'route' ? routeName(routeById(s.id)) : 'Details')}</span>${chev}</div>`;
   return { route: () => routeEditor(routeById(s.id), chev), source: () => sourceFacts(s.id, chev), output: () => outputFacts(s.id, chev), windows: () => windowsFacts(chev), settings: () => settings(chev), intro: () => intro(chev) }[s.kind]();
 }
 
+const isBluetooth = o => !!outDev(resolveOutput(o.device))?.bluetooth;
 function routeEditor(r, chev) {
   const st = routeStatus(r), p = S.plan.routes[r.id], i = S.config.routes.indexOf(r), id = `data-route="${r.id}"`;
   const mine = S.plan.connections.filter(c => c.route === r.id);
   const outStatus = o => {
-    const c = mine.find(c => c.asked === o.device && !['inactive', 'ok'].includes(c.status)); const follow = o.device === 'default' ? `Now ${devName(S.world.defaultOut)}` : '';
-    if (!c) { const d = outDev(resolveOutput(o.device)); return { t: !d?.connected ? 'Not connected' : follow }; }
+    const here = mine.filter(c => c.asked === o.device), follow = o.device === 'default' ? `Now ${devName(S.world.defaultOut)}` : '';
+    const c = here.find(isBroken) ?? here.find(c => c.status === 'covered') ?? (here.length && here.every(c => c.status === 'already') ? here[0] : null);
+    const x = c && problem(c); if (x) return { ...x, t: [follow, x.t].filter(Boolean).join('. ') };
+    const d = outDev(resolveOutput(o.device)); return { t: !d?.connected ? 'Not connected' : follow };
+  };
+  const problem = c => {
+    if (c.status === 'covered' && isBroken(c.by)) return problem(c.by);
     if (c.status === 'covered') return { t: c.by.route === r.id ? `Same as ${refName(c.by.asked, 'output')} above, so skipped` : `${srcTitle(c.source)} uses ${c.by.level}% and ${c.by.delay} ms from ${via(c.by.route)}, which is higher in the list` };
     if (c.status === 'already') return { t: 'Already plays here. Level and delay have no effect' };
-    return { t: { missing: 'Not connected', held: 'In exclusive use by another app. Retrying', loop: 'Left out: this would feed back into itself', noQuiet: 'Needs a quiet device. See Settings' }[c.status], bad: true };
+    return { t: { missing: 'Not connected', held: 'In exclusive use by another app. Retrying', loop: 'Left out: this would feed back into itself', noQuiet: 'Needs a quiet device. See Settings', refused: `Windows does not let mixr take ${appName(c.source.id)}. Retrying` }[c.status], bad: true };
   };
   const apps = r.sources.filter(s => s.kind === 'app');
-  const bt = r.outputs.filter(o => outDev(o.device)?.bluetooth), wired = r.outputs.filter(o => !outDev(o.device)?.bluetooth);
-  const suggest = bt.find(o => !r.tests.some(t => t.device === o.device));
+  const bt = r.outputs.filter(isBluetooth), wired = r.outputs.filter(o => !isBluetooth(o));
+  const suggest = bt.find(o => o.device !== 'default' && !r.tests.some(t => t.device === o.device));
   const devOpts = (flow, v) => S.world[flow + 's'].filter(d => d.id !== S.config.quietDevice).map(d => `<option value="${d.id}" ${d.id === v ? 'selected' : ''}>${esc(devName(d.id))}</option>`).join('');
   const testRow = (t, n) => { const subj = t.kind === 'default' ? 'def:' + t.flow : 'dev:' + t.flow + ':' + t.device; return `<div class="test" data-k="t${n}"><div>
       <select aria-label="Condition ${n + 1}, what to watch" data-in="testSubject" data-n="${n}" ${id}>
@@ -211,6 +224,7 @@ function routeEditor(r, chev) {
       <button class="icon" data-act="delTest" data-n="${n}" ${id} aria-label="Remove condition ${n + 1}">${I.x}</button>
       <span class="truth ${p.tests[n] ? 'yes' : ''}">${p.tests[n] ? 'True now' : 'Not true now'}</span></div>`; };
   return `<div class="dhead" style="--cable:${cable(r.id)}">
+ <h2 class="sr">${esc(routeName(r))}</h2>
       <button class="sw" role="switch" aria-checked="${r.enabled}" aria-label="Route on" data-act="toggle" data-id="${r.id}"></button>
       <input class="title" data-k="title-${r.id}" data-in="name" ${id} value="${esc(r.name)}" placeholder="${esc(routeName({ ...r, name: null }))}" aria-label="Route name">
       <span class="state ${st.bad ? 'bad' : ''}">${esc(st.t)}</span>
@@ -224,7 +238,7 @@ function routeEditor(r, chev) {
       ${apps.length ? `<fieldset data-k="only"><legend>While this runs, ${esc(apps.length > 1 ? 'these apps play' : appName(apps[0].id) + ' plays')}</legend>
         <label class="radio"><input type="radio" name="only" data-in="only" value="1" ${id} ${r.only ? 'checked' : ''}>only on the outputs here</label>
         <label class="radio"><input type="radio" name="only" data-in="only" value="" ${id} ${r.only ? '' : 'checked'}>here and on the Windows default</label></fieldset>` : ''}</div>
-    <div class="dcol"><h3>While ${r.tests.length > 1 ? `<select aria-label="How conditions combine" data-in="match" ${id}><option value="all" ${r.match === 'all' ? 'selected' : ''}>all of these are true</option><option value="any" ${r.match === 'any' ? 'selected' : ''}>any of these is true</option></select>` : ''}</h3>
+    <div class="dcol"><div class="while"><h3>While</h3>${r.tests.length > 1 ? `<select aria-label="How conditions combine" data-in="match" ${id}><option value="all" ${r.match === 'all' ? 'selected' : ''}>all of these are true</option><option value="any" ${r.match === 'any' ? 'selected' : ''}>any of these is true</option></select>` : ''}</div>
       ${r.tests.map(testRow).join('') || `<p class="note" style="margin-top:0">No condition. The route runs whenever it is switched on.</p>`}
       <button class="btn" data-k="addtest" data-act="addTest" ${id}>Add condition</button>
       ${suggest ? `<p class="note" data-k="sug">${esc(devName(suggest.device))} comes and goes. Without a condition, the other outputs keep playing when it is away. <button class="btn" data-act="suggestTest" data-dev="${suggest.device}" ${id}>Only while ${esc(devName(suggest.device))} is connected</button></p>` : ''}</div>
@@ -235,7 +249,7 @@ function routeEditor(r, chev) {
         <span class="unit"><input class="num" type="number" min="0" max="2000" step="5" value="${o.delay}" data-in="delay" data-n="${n}" ${id} aria-label="Delay on ${nm}, milliseconds"><span>ms</span></span>
         <button class="icon" data-act="delOutput" data-n="${n}" ${id} aria-label="Remove ${nm}">${I.x}</button></div>`; }).join('')}
       <button class="btn" data-k="addout" data-act="pick" data-what="output" ${id} style="margin-top:4px">Add output</button>
-      ${bt.length && wired.length && r.outputs.every(o => !o.delay) ? `<p class="note" data-k="lag">${esc(devName(bt[0].device))} is Bluetooth and plays late. Delay the others so they match. <button class="btn" data-act="suggestDelay" ${id}>Delay the others by 150 ms</button></p>` : ''}
+      ${bt.length && wired.length && r.outputs.every(o => !o.delay) ? `<p class="note" data-k="lag">${esc(refName(bt[0].device, 'output'))} is Bluetooth and plays late. Delay the others so they match. <button class="btn" data-act="suggestDelay" ${id}>Delay the others by 150 ms</button></p>` : ''}
       ${p.echo?.length ? `<p class="note bad" data-k="echo">${esc(list(uniq(p.echo.map(e => appName(e.app)))))} reaches ${esc(devName(p.echo[0].device))} twice: directly and inside this copy. You will hear an echo.</p>` : ''}</div></div>`;
 }
 
@@ -263,10 +277,11 @@ function ownOutputNote(s) {
   const own = s.kind === 'app' && S.world.apps.find(a => a.id === s.id)?.ownOutput;
   if (!own) return '';
   const lost = own === S.config.quietDevice;
-  return `<p class="note ${lost ? 'bad' : ''}">The Windows volume mixer sends ${esc(srcTitle(s))} to ${esc(devName(own))}${!lost ? '' : S.world.quietBlocker ? ', which is the quiet device. You will stop hearing it once that device is ready' : ', which is the quiet device, so you cannot hear it when no route plays it'}. ${S.plan.parked.includes(s.id) ? 'Switch the route off to change this.' : `<button class="btn" data-act="followWindows" data-app="${esc(s.id)}">Follow the Windows default instead</button>`}</p>`;
+  return `<p class="note ${lost ? 'bad' : ''}">The Windows volume mixer sends ${esc(srcTitle(s))} to ${esc(devName(own))}${!lost ? '' : S.world.quietBlocker ? ', which is the quiet device. Once that device is ready, you cannot hear it when no route plays it' : ', which is the quiet device, so you cannot hear it when no route plays it'}. ${S.plan.parked.includes(s.id) ? 'Switch the route off to change this.' : `<button class="btn" data-act="followWindows" data-app="${esc(s.id)}">Follow the Windows default instead</button>`}</p>`;
 }
 function outputFacts(id, chev) {
-  const d = outDev(id), st = outState(id), mine = S.plan.connections.filter(c => c.dev === id && c.status !== 'inactive');
+  const d = outDev(id); if (!d) return facts('Gone', 'This output is no longer here.', chev, '');
+  const st = outState(id), mine = S.plan.connections.filter(c => c.dev === id && c.status !== 'inactive');
   return facts(devName(id), st.t, chev, `<div class="row"><label for="rn">Call it</label><input id="rn" data-k="rn-${id}" class="txtin" data-in="rename" data-id="${id}" value="${esc(S.config.names[id])}" placeholder="${esc(d.name)}"><span class="note" style="margin:0">Windows calls it ${esc(d.sysName)}</span></div>
     ${d.held ? `<p class="bad">Another app has exclusive use of this device, so nothing else can play here. mixr retries every two seconds. To stop it happening, turn off exclusive control for this device in Windows sound settings.</p>` : ''}
     ${!d.connected ? '<p>Routes keep this device in place and use it as soon as it connects.</p>' : ''}
@@ -280,9 +295,9 @@ function windowsFacts(chev) {
 function settings(chev) {
   const opts = S.world.outputs.filter(d => d.virtual || d.id === S.config.quietDevice), why = S.world.quietBlocker ?? (S.config.quietDevice ? 'It is disconnected, is the Windows default, or is used in a route.' : 'Pick one so routes can delay apps or move them.');
   return facts('Settings', '', chev, `<div class="row"><label for="qd">Quiet device</label><select id="qd" data-in="quiet"><option value="" ${S.config.quietDevice ? '' : 'selected'}>None</option>${opts.map(d => `<option value="${d.id}" ${d.id === S.config.quietDevice ? 'selected' : ''}>${esc(d.name)}${d.connected ? '' : ' (not available)'}</option>`).join('')}</select>${S.plan.quietReady ? '<span class="truth yes">Ready</span>' : `<span class="truth bad">Not ready. ${esc(why)}</span>`}</div>
-    <p class="note">To delay an app or move it off its normal output, mixr points the app at a device nobody hears and plays a copy where you want it. Pick a virtual device you do not listen to. It is hidden from the output lists.</p>
+    <p class="note">To delay an app or move it off its normal output, mixr points the app at a device nobody hears and plays a copy where you want it. Pick a virtual device you do not listen to. Routes cannot use it as an output.</p>
     <p>${S.plan.parked.length ? `Parked there now: ${esc(list(S.plan.parked.map(appName)))}.` : 'No app is parked there now.'}</p>
-    <div class="row"><button class="btn" data-act="pause">${S.config.paused ? 'Resume routes' : 'Pause all routes and put every app back'}</button>
+    <div class="row"><button class="btn" data-act="pause">${S.config.paused ? 'Resume all routes' : 'Pause all routes and put every app back'}</button>
       <label class="radio"><input type="checkbox" data-in="autostart" ${S.autostart ? 'checked' : ''}>Start mixr with Windows</label></div>
     <p class="note">Keys: Alt+N makes a route. Arrow keys move around the map. Space switches a route on or off. Alt+Up and Alt+Down reorder the chosen route. Ctrl+Z undoes. Esc hides this panel.</p>`);
 }
@@ -291,7 +306,7 @@ function intro(chev) {
   const a = playing.find(x => x.playing) ?? playing[0], mic = S.world.defaultIn;
   return facts('No routes yet', '', chev, `<p>The map above is live. Every app plays where Windows sends it, and mixr is not changing anything.</p>
     <p>Make a route to send an app or a microphone to other outputs, to several at once, or only while a certain device is connected.</p>
-    <div class="row"><button class="btn main" data-act="new">New route</button>
+    <div class="row"><button class="btn" data-act="new">New route</button>
     ${a ? `<button class="btn" data-act="new" data-src="app:${esc(a.id)}" data-out="default">Play ${esc(a.name)} on the default output and one more</button>` : ''}
     ${mic ? `<button class="btn" data-act="new" data-src="input:default" ${extra[0] ? `data-out="${extra[0].id}"` : ''}>Send the microphone ${extra[0] ? `to ${esc(devName(extra[0].id))}` : 'somewhere'}</button>` : ''}</div>
     <p class="note">New routes start switched off, so nothing changes until you turn one on.</p>`);
@@ -320,12 +335,15 @@ function drawPicker() {
   const el = $('#picker'), p = view.picker; el.hidden = !p; if (!p) { el.innerHTML = ''; return; }
   const groups = pickerGroups(), flat = groups.flatMap(g => g[1]); p.i = Math.max(0, Math.min(p.i, flat.length - 1)); p.flat = flat;
   let n = 0;
-  paint(el, `<input data-k="q" id="pq" role="combobox" aria-expanded="true" aria-controls="plist" aria-activedescendant="po${p.i}" data-in="pq" value="${esc(p.q)}" placeholder="${p.what === 'output' ? 'Find an output' : 'Find an app or input, or type name.exe'}" aria-label="Find" autocomplete="off">
+  paint(el, `<input data-k="q" id="pq" role="combobox" aria-expanded="true" aria-controls="plist" aria-autocomplete="list" ${flat.length ? `aria-activedescendant="po${p.i}"` : ''} data-in="pq" value="${esc(p.q)}" placeholder="${p.what === 'output' ? 'Find an output' : 'Find an app or input, or type name.exe'}" aria-label="Find" autocomplete="off">
     <div role="listbox" id="plist" data-k="l" aria-label="${p.what === 'output' ? 'Outputs' : 'Sources'}">${groups.map(([name, xs]) => `<div role="group" aria-label="${esc(name)}"><div class="g">${esc(name)}</div>${xs.map(x => { const k = n++; return `<div role="option" id="po${k}" data-act="choose" data-n="${k}" aria-selected="${k === p.i}">${esc(x.t)}<small>${esc(x.s)}</small></div>`; }).join('')}</div>`).join('') || `<div class="g">Nothing matches.</div>`}</div>`);
   const a = $('#app').getBoundingClientRect(), b = p.anchor.isConnected ? p.anchor.getBoundingClientRect() : a;
   el.style.left = Math.max(8, Math.min(b.left - a.left, a.width - 338)) + 'px';
-  el.style.bottom = Math.min(a.height - 200, a.bottom - b.top + 4) + 'px';
-  el.style.maxHeight = Math.min(400, b.top - a.top - 12) + 'px';
+  el.setAttribute('aria-label', p.what === 'output' ? 'Add output' : 'Add source');
+  const below = a.bottom - b.bottom - 12, above = b.top - a.top - 42, down = below >= 240 || below > above;
+  el.style.top = down ? b.bottom - a.top + 4 + 'px' : '';
+  el.style.bottom = down ? '' : a.bottom - b.top + 4 + 'px';
+  el.style.maxHeight = Math.min(400, down ? below : above) + 'px';
 }
 function closePicker(refocus = true) { if (!view.picker) return; const { what, route } = view.picker; view.picker = null; render(); if (refocus) document.querySelector(`#drawer [data-act="pick"][data-what="${what}"][data-route="${route}"]`)?.focus(); }
 
@@ -334,7 +352,7 @@ function edit(id, fn, key) {
   const r = structuredClone(routeById(id));
   fn(r);
   S.config.routes = S.config.routes.map(x => x.id === id ? r : x); // The next edit builds on this one even before the engine answers.
-  engine.send({ type: 'putRoute', route: r, gesture: key });
+  send({ type: 'putRoute', route: r, gesture: key });
 }
 /* Runs once the engine's answer has been drawn. The callback returns false while what it needs is not there yet. */
 let waiting = null;
@@ -345,7 +363,7 @@ function newRoute({ src, out }) {
   const used = S.config.routes.map(r => r.color), color = [0, 1, 2, 3, 4].find(c => !used.includes(c)) ?? S.config.routes.length % 5;
   const cut = src?.indexOf(':'), id = 'n' + Date.now().toString(36);
   const r = { id, color, name: null, enabled: false, only: true, match: 'all', tests: [], sources: src ? [{ kind: src.slice(0, cut), id: src.slice(cut + 1) }] : [], outputs: out ? [{ device: out, level: 100, delay: 0 }] : [] };
-  engine.send({ type: 'putRoute', route: r });
+  send({ type: 'putRoute', route: r });
   afterAnswer(() => {
     if (!routeById(id)) return false;
     view.sel = { kind: 'route', id }; view.shut = false; render();
@@ -357,10 +375,10 @@ const actions = {
   select(d) { view.sel = { kind: d.kind, id: d.id }; view.shut = false; render(); },
   toggle(d) { edit(d.id, r => r.enabled = !r.enabled); },
   new(d) { newRoute({ src: d.src, out: d.out }); },
-  delete(d) { engine.send({ type: 'deleteRoute', id: d.route }); $('.lane .pick')?.focus(); },
-  move(d) { engine.send({ type: 'moveRoute', id: d.route, by: +d.by }); },
-  undo() { document.activeElement?.blur(); engine.send({ type: 'undo' }); afterAnswer(() => { force = true; render(); force = false; }); },
-  pause() { engine.send({ type: 'setPaused', paused: !S.config.paused }); },
+  delete(d) { send({ type: 'deleteRoute', id: d.route }); afterAnswer(() => { if (routeById(d.route)) return false; $('.lane .pick')?.focus(); }); },
+  move(d) { send({ type: 'moveRoute', id: d.route, by: +d.by }); },
+  undo() { send({ type: 'undo' }); afterAnswer(() => { force = true; render(); force = false; }); },
+  pause() { send({ type: 'setPaused', paused: !S.config.paused }); },
   shut() { view.shut = !view.shut; render(); },
   pick(d, el) { view.picker = { what: d.what, route: d.route, q: '', i: 0, anchor: el }; render(); $('#pq').focus(); },
   choose(d) { const p = view.picker, x = p.flat[+d.n]; if (!x) return; edit(p.route, r => p.what === 'output' ? r.outputs.push({ device: x.v.id, level: 100, delay: 0 }) : r.sources.push(x.v)); closePicker(); },
@@ -369,8 +387,8 @@ const actions = {
   delTest(d) { edit(d.route, r => r.tests.splice(+d.n, 1)); $('#drawer [data-act="addTest"]')?.focus(); },
   addTest(d) { edit(d.route, r => { const o = r.outputs.find(o => o.device !== 'default' && !r.tests.some(t => t.device === o.device)); r.tests.push(o ? { kind: 'connected', flow: 'output', device: o.device, is: true } : { kind: 'default', flow: 'output', device: S.world.defaultOut, is: true }); }); afterAnswer(() => { const all = [...document.querySelectorAll('#drawer [data-in="testSubject"]')]; if (all.length < routeById(d.route)?.tests.length) return false; all.at(-1)?.focus(); }); },
   suggestTest(d) { edit(d.route, r => r.tests.push({ kind: 'connected', flow: 'output', device: d.dev, is: true })); $('#drawer [data-act="addTest"]')?.focus(); },
-  suggestDelay(d) { edit(d.route, r => r.outputs.forEach(o => { if (!outDev(o.device)?.bluetooth) o.delay = 150; })); $('#drawer [data-in="delay"]')?.focus(); },
-  followWindows(d) { engine.send({ type: 'followWindows', app: d.app }); },
+  suggestDelay(d) { edit(d.route, r => r.outputs.forEach(o => { if (!isBluetooth(o)) o.delay = 150; })); const n = routeById(d.route).outputs.findIndex(o => !isBluetooth(o)); $(`#drawer [data-in="delay"][data-n="${n}"]`)?.focus(); },
+  followWindows(d) { send({ type: 'followWindows', app: d.app }); },
 };
 const clampNum = el => Math.round(Math.min(+el.max, Math.max(+el.min, +el.value || 0)));
 const inputs = {
@@ -378,10 +396,10 @@ const inputs = {
   level(el, d) { if (el.value !== '') edit(d.route, r => r.outputs[d.n].level = clampNum(el), 'level' + d.n); },
   delay(el, d) { if (el.value !== '') edit(d.route, r => r.outputs[d.n].delay = clampNum(el), 'delay' + d.n); },
   only(el, d) { edit(d.route, r => r.only = !!el.value); }, match(el, d) { edit(d.route, r => r.match = el.value); },
-  testSubject(el, d) { const [k, flow, device] = el.value.split(':'); edit(d.route, r => r.tests[d.n] = k === 'def' ? { kind: 'default', flow, device: S.world[flow === 'output' ? 'defaultOut' : 'defaultIn'] ?? S.world[flow + 's'][0].id, is: true } : { kind: 'connected', flow, device, is: true }); },
+  testSubject(el, d) { const [k, flow, device] = el.value.split(':'); edit(d.route, r => r.tests[d.n] = k === 'def' ? { kind: 'default', flow, device: S.world[flow === 'output' ? 'defaultOut' : 'defaultIn'] ?? S.world[flow + 's'][0]?.id ?? 'default', is: true } : { kind: 'connected', flow, device, is: true }); },
   testIs(el, d) { edit(d.route, r => r.tests[d.n].is = !!el.value); }, testDevice(el, d) { edit(d.route, r => r.tests[d.n].device = el.value); },
-  rename(el, d) { engine.send({ type: 'renameDevice', id: d.id, name: el.value.trim() }); }, quiet(el) { engine.send({ type: 'setQuietDevice', id: el.value || null }); },
-  autostart(el) { engine.send({ type: 'setAutostart', on: el.checked }); },
+  rename(el, d) { send({ type: 'renameDevice', id: d.id, name: el.value.trim() }); }, quiet(el) { send({ type: 'setQuietDevice', id: el.value || null }); },
+  autostart(el) { send({ type: 'setAutostart', on: el.checked }); },
   pq(el) { view.picker.q = el.value; view.picker.i = 0; drawPicker(); },
 };
 
@@ -406,10 +424,11 @@ document.addEventListener('keydown', e => {
     else if (e.key === 'Tab') { closePicker(); e.preventDefault(); }
     return;
   }
-  if (e.key === 'Escape') { if (!view.shut) { view.shut = true; render(); (document.querySelector(`#board [aria-current="true"]`) ?? $('#drawer button'))?.focus(); } return; }
+  if (e.key === 'Escape' && typing) { t.blur(); return; }
+  if (e.key === 'Escape') { if (!view.shut) { view.shut = true; render(); (document.querySelector('#board [aria-current="true"], #titlebar [aria-current="true"]') ?? $('#drawer button'))?.focus(); } return; }
   if (e.altKey && e.key.toLowerCase() === 'n') { newRoute({}); e.preventDefault(); return; }
-  if (e.ctrlKey && e.key.toLowerCase() === 'z') { actions.undo(); e.preventDefault(); return; }
-  if (e.altKey && ['ArrowUp', 'ArrowDown'].includes(e.key) && view.sel.kind === 'route') { actions.move({ route: view.sel.id, by: e.key === 'ArrowUp' ? -1 : 1 }); e.preventDefault(); return; }
+  if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === 'z' && (!typing || t.matches('.num'))) { if (S?.canUndo) actions.undo(); e.preventDefault(); return; }
+  if (e.altKey && ['ArrowUp', 'ArrowDown'].includes(e.key) && view.sel?.kind === 'route' && !t.matches('select')) { actions.move({ route: view.sel.id, by: e.key === 'ArrowUp' ? -1 : 1 }); e.preventDefault(); return; }
   if (t.matches('.num') && ['ArrowUp', 'ArrowDown'].includes(e.key)) { const s = +(t.step || 1) * (e.key === 'ArrowUp' ? 1 : -1) * (e.shiftKey ? 10 : 1); t.value = +t.value + s; t.value = clampNum(t); t.dispatchEvent(new Event('input', { bubbles: true })); e.preventDefault(); return; }
   if (t.matches('[data-row]') && !typing) {
     const cols = ['src', 'lane', 'out'].map(k => [...document.querySelectorAll(`#board [data-row="${k}"]`)]), c = cols.findIndex(x => x.includes(t)), i = cols[c].indexOf(t);
@@ -433,11 +452,16 @@ function narrate(was, now) {
   const started = names(r => was.plan.routes[r.id] && !active(was, r) && active(now, r)), stopped = names(r => active(was, r) && !active(now, r));
   if (started.length) lines.push(`Started ${list(started)}.`);
   if (stopped.length) lines.push(`Stopped ${list(stopped)}.`);
+  for (const r of now.config.routes) {
+    const old = was.plan.routes[r.id] && active(was, r) ? brokenIn(r, was) : [], news = active(now, r) ? brokenIn(r).filter(x => !old.includes(x)) : [];
+    if (news.length) lines.push(`${routeName(r)}: ${list(news)}.`);
+  }
   if (lines.length) eventText = lines.join(' ');
 }
 
 function receive(msg) {
   if (msg.type === 'state') {
+    if (msg.seq < sent && Date.now() - sentAt < 1000) return; // Older than an edit made here. A newer one follows.
     for (const c of msg.plan.connections) Object.assign(c, { src: c.source.key, dev: c.device, by: msg.plan.connections[c.coveredBy] });
     const was = S;
     S = msg;
@@ -452,5 +476,5 @@ function receive(msg) {
 /* -54 dB to 0 dB over the height of the meter, which follows how loud it sounds. */
 const loudness = peak => peak > 0 ? Math.max(0, 1 + 20 * Math.log10(peak) / 54).toFixed(2) : 0;
 
-new ResizeObserver(() => S && drawWires()).observe($('#board'));
-engine.send({ type: 'ready' });
+new ResizeObserver(() => { if (S) { drawWires(); drawPicker(); } }).observe($('#board'));
+send({ type: 'ready' });

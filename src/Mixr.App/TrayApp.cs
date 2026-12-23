@@ -125,12 +125,13 @@ internal sealed class TrayApp : ApplicationContext
         {
             SourceKind.App => state.World.App(source.Id)?.Name ?? source.Id,
             SourceKind.Input => Device(Flow.Input, source.Id),
-            _ => Device(Flow.Output, source.Id),
+            _ => "All of " + Device(Flow.Output, source.Id),
         };
+        string Join(IEnumerable<string> names, string none) => string.Join(", ", names) is { Length: > 0 } text ? text : none;
 
         return route.Name
             ?? (route.Sources.IsEmpty && route.Outputs.IsEmpty
                 ? "New route"
-                : $"{string.Join(", ", route.Sources.Select(Source))} to {string.Join(", ", route.Outputs.Select(o => Device(Flow.Output, o.Device)))}");
+                : $"{Join(route.Sources.Select(Source), "Nothing yet")} to {Join(route.Outputs.Select(o => Device(Flow.Output, o.Device)), "nowhere yet")}");
     }
 }

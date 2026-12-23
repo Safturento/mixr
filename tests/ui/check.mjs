@@ -24,7 +24,13 @@ async function open(scene, { width = 1100, height = 760, colorScheme = 'light' }
   page.on('pageerror', e => check(`no script error in ${scene}`, false, e.message));
   await page.addInitScript(() => {
     const Native = WebSocket;
-    window.WebSocket = class extends Native { constructor(...a) { super(...a); window.simSocket = this; } };
+    window.WebSocket = class extends Native {
+      constructor(...a) {
+        super(...a);
+        window.simSocket = this;
+        this.addEventListener('message', e => { const m = JSON.parse(e.data); if (m.type === 'state') window.lastState = m; });
+      }
+    };
   });
   await page.goto(`${url}?scene=${scene}`);
   await page.waitForSelector('#board .lane');
@@ -66,6 +72,27 @@ try {
   await delay.press('ArrowUp');
   await page.waitForTimeout(150);
   check('arrow keys step the delay by 5', (await delay.inputValue()) === '180', await delay.inputValue());
+  await page.evaluate(() => {
+    const older = JSON.stringify(window.lastState);
+    const box = document.querySelector('[aria-label="Delay on Office speakers, milliseconds"]');
+    box.value = '90';
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+    window.simSocket.dispatchEvent(new MessageEvent('message', { data: older }));
+    const level = document.querySelector('[aria-label="Level on Office speakers, percent"]');
+    level.value = '70';
+    level.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await page.waitForTimeout(200);
+  check('a late answer does not undo a newer edit', (await page.locator('#wires').textContent()).includes('70%  90 ms'), await page.locator('#wires').textContent());
+
+  await page.sim({ sim: 'connect', id: 'cable', on: true });
+  await page.locator('.out .end', { hasText: 'VB-Audio Virtual Cable' }).click();
+  await page.sim({ sim: 'remove', id: 'cable' });
+  await expectText('a selected output that vanishes is not an error', await page.locator('#drawer').innerText(), 'no longer here');
+  await page.locator('.lane .pick', { hasText: 'Mic to virtual' }).click();
+  await page.getByRole('button', { name: 'Delete route' }).click();
+  await page.waitForTimeout(200);
+  check('deleting a route keeps the focus on the map', await page.evaluate(() => document.activeElement?.matches('.lane .pick')));
   await page.close();
 
   page = await open('empty');
@@ -106,6 +133,10 @@ try {
   await page.shot('held');
   await page.close();
 
+  page = await open('refused');
+  await expectText('an app Windows will not hand over is named', await page.lane('Music downstairs'), 'Not playing: Windows does not let mixr take the sound of Spotify');
+  await page.close();
+
   page = await open('loop');
   await expectText('a feedback loop is refused', await page.lane('Downstairs copy to office'), 'Not playing: Office speakers would feed back into itself');
   await page.shot('loop');
@@ -123,7 +154,7 @@ try {
   await expectText('settings explain why', await page.locator('#drawer').innerText(), 'Voicemeeter is running');
   await page.shot('settings');
   await page.locator('.src .end', { hasText: 'Spotify' }).click();
-  await expectText('an app stuck on the quiet device is pointed out', await page.locator('#drawer').innerText(), 'You will stop hearing it once that device is ready');
+  await expectText('an app stuck on the quiet device is pointed out', await page.locator('#drawer').innerText(), 'Once that device is ready, you cannot hear it');
   await page.shot('stuck-app');
   await page.getByRole('button', { name: 'Follow the Windows default instead' }).click();
   await page.waitForTimeout(150);

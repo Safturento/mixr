@@ -9,6 +9,7 @@ namespace Mixr.Windows.Streams;
 internal abstract class AudioThread : IDisposable
 {
     private static readonly TimeSpan OpenTimeout = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan StopTimeout = TimeSpan.FromSeconds(2);
 
     private readonly Thread _thread;
     private readonly AutoResetEvent _wake = new(false);
@@ -42,9 +43,10 @@ internal abstract class AudioThread : IDisposable
     {
         _stopping = true;
         _wake.Set();
-        if (_thread.IsAlive)
+        // A thread still stuck in opening ends by itself once Windows answers.
+        if (_thread.IsAlive && _opened.IsSet)
         {
-            _thread.Join(OpenTimeout);
+            _thread.Join(StopTimeout);
         }
 
         GC.SuppressFinalize(this);
@@ -61,10 +63,10 @@ internal abstract class AudioThread : IDisposable
         {
             Pump(_wake.SafeWaitHandle.DangerousGetHandle(), WaitForAudio);
         }
-        catch (Exception e) when (!_stopping)
+        catch (Exception e)
         {
             // Every failure here is Windows refusing or removing a device. The engine reads the code and replans.
-            Error = e.HResult;
+            Error = _stopping ? null : e.HResult;
         }
         finally
         {

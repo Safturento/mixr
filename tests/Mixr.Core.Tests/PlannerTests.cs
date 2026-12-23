@@ -74,6 +74,40 @@ public class PlannerTests
     }
 
     [Fact]
+    public void A_route_that_cannot_move_the_app_leaves_the_output_to_one_that_only_adds()
+    {
+        var adds = Downstairs with { Id = "adds", Only = false, Outputs = [new("edifier", 60, 0)] };
+
+        var plan = Planner.Build(Config(Downstairs, adds), World(without: "quiet"));
+
+        Assert.Equal([("adds", "edifier", 0), ("windows", "office", 0)], Heard(plan, "spotify.exe"));
+    }
+
+    [Fact]
+    public void An_app_windows_will_not_hand_over_stays_where_it_is()
+    {
+        var world = World();
+        world = world with { Apps = [.. world.Apps.Select(a => a with { Refused = a.Id == "spotify.exe" })] };
+
+        var plan = Planner.Build(Config(Downstairs), world);
+
+        Assert.Equal(RouteState.Stuck, plan.Routes["downstairs"].State);
+        Assert.Empty(plan.Parked);
+        Assert.Equal([("windows", "office", 0)], Heard(plan, "spotify.exe"));
+    }
+
+    [Fact]
+    public void A_copy_does_not_double_an_app_that_fell_back_to_the_default()
+    {
+        var world = World(without: "headphones");
+        world = world with { Apps = [.. world.Apps.Select(a => a with { OwnOutput = "headphones" })] };
+
+        var plan = Planner.Build(Config(Downstairs with { Only = false }), world);
+
+        Assert.Equal([("downstairs", "edifier", 0), ("windows", "office", 0)], Heard(plan, "spotify.exe"));
+    }
+
+    [Fact]
     public void Default_output_follows_windows_as_an_endpoint_and_as_a_condition()
     {
         var follows = MicTo(DeviceKeys.Default) with

@@ -9,6 +9,9 @@ namespace Mixr.Core.Dsp;
 /// The amount buffered is the latency, so holding the fill at a target gives both the requested
 /// delay and drift correction. The render side reads slightly faster or slower than real time to
 /// steer the fill back to its target.
+/// Audio arrives in packets of about 10 ms. The fill also counts the part of the next packet that has
+/// passed since the last one. Without that, the delay would jump by a packet whenever the two devices'
+/// clocks slide past each other.
 /// </remarks>
 public sealed class Lane
 {
@@ -17,19 +20,24 @@ public sealed class Lane
     public const int MaxDelayMs = 2_000;
 
     /// <summary>Fill kept on top of the requested delay so 10 ms device bursts never run it dry.</summary>
-    public const int SafetyMs = 30;
+    public const int SafetyMs = 35;
 
     private const int CapacityFrames = 1 << 17;
     private const int Mask = CapacityFrames - 1;
     private const int LookaheadFrames = 3;
     private const int FadeFrames = SampleRate / 200;
+    private const int UsualBlockFrames = SampleRate / 100;
+    private const int BigBlocksToAdapt = 3;
+    private const double MaxPacketSeconds = 0.02;
     private const int ResyncFrames = SampleRate * 80 / 1000;
     private const double CorrectionSeconds = 8;
     private const double MaxCorrection = 0.005;
     private const double FillSmoothingSeconds = 1;
 
     private readonly float[] _ring = new float[CapacityFrames * Channels];
+    private readonly TimeProvider _clock;
     private long _written;
+    private long _writtenAt;
     private long _read;
     private int _targetFrames;
     private float _gain;
@@ -39,10 +47,13 @@ public sealed class Lane
     private float _appliedGain;
     private int _fadePosition;
     private int _appliedTarget;
+    private int _blockFrames = UsualBlockFrames;
+    private int _bigBlocks;
     private bool _flowing;
 
-    public Lane(int delayMs, float gain)
+    public Lane(int delayMs, float gain, TimeProvider? clock = null)
     {
+        _clock = clock ?? TimeProvider.System;
         SetDelay(delayMs);
         Gain = gain;
         _appliedGain = gain;
@@ -78,6 +89,7 @@ public sealed class Lane
         samples[..first].CopyTo(_ring.AsSpan(start));
         samples[first..count].CopyTo(_ring);
 
+        Volatile.Write(ref _writtenAt, _clock.GetTimestamp());
         Volatile.Write(ref _written, written + frames);
     }
 
@@ -85,40 +97,81 @@ public sealed class Lane
     public void MixInto(Span<float> mix)
     {
         var frames = mix.Length / Channels;
-        var target = Volatile.Read(ref _targetFrames);
+        var target = Volatile.Read(ref _targetFrames) + RoomForBigBlocks(frames);
         var written = Volatile.Read(ref _written);
-        var fill = written - _read;
+        var arrived = written + FramesSinceLastPacket();
+        var fill = arrived - _read;
+        var moved = target != _appliedTarget;
+        _appliedTarget = target;
 
-        if (target != _appliedTarget)
+        if (_flowing && (moved || fill > target + ResyncFrames) && arrived >= target)
         {
-            _appliedTarget = target;
-            _flowing = false;
+            // The ring still holds what was already played, so a longer delay repeats a little instead of going quiet.
+            FadeOut(mix, frames, written - _read);
+            StartAt(arrived - target, target);
+            fill = target;
         }
-
-        if (!_flowing || fill > target + ResyncFrames)
+        else if (!_flowing || moved)
         {
-            if (fill < target)
+            _flowing = fill >= target;
+            if (!_flowing)
             {
                 return;
             }
 
-            _flowing = true;
-            _fadePosition = 0;
-            _fraction = 0;
-            _smoothedFill = target;
-            Volatile.Write(ref _read, written - target);
+            StartAt(arrived - target, target);
             fill = target;
         }
 
         UpdateRatio(fill, target, frames);
 
-        if (fill < (long)Math.Ceiling(frames * Ratio) + LookaheadFrames + 1)
+        if (written - _read < (long)Math.Ceiling(frames * Ratio) + LookaheadFrames + 1)
         {
             _flowing = false;
             return;
         }
 
         Resample(mix, frames);
+    }
+
+    private long FramesSinceLastPacket() =>
+        (long)(Math.Min(_clock.GetElapsedTime(Volatile.Read(ref _writtenAt)).TotalSeconds, MaxPacketSeconds) * SampleRate);
+
+    /// <summary>
+    /// The safety margin fits devices that ask for 10 ms at a time. One that keeps asking for more gets a larger
+    /// margin. A single late block does not count, because a change of margin shifts the delay.
+    /// </summary>
+    private int RoomForBigBlocks(int frames)
+    {
+        _bigBlocks = frames > _blockFrames ? _bigBlocks + 1 : 0;
+        if (_bigBlocks == BigBlocksToAdapt)
+        {
+            _blockFrames = frames;
+        }
+
+        return _blockFrames - UsualBlockFrames;
+    }
+
+    private void StartAt(long read, int fill)
+    {
+        _flowing = true;
+        _fadePosition = 0;
+        _fraction = 0;
+        _smoothedFill = fill;
+        Volatile.Write(ref _read, read);
+    }
+
+    private void FadeOut(Span<float> mix, int frames, long available)
+    {
+        var length = (int)Math.Min(Math.Min(frames, FadeFrames), available - LookaheadFrames - 1);
+        for (var i = 0; i < length; i++)
+        {
+            var level = _appliedGain * (1 - ((float)i / length));
+            for (var channel = 0; channel < Channels; channel++)
+            {
+                mix[(i * Channels) + channel] += level * Interpolate(_read + i, (float)_fraction, channel);
+            }
+        }
     }
 
     private void UpdateRatio(long fill, int target, int frames)

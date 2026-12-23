@@ -13,6 +13,7 @@ internal sealed class PretendPc
     private readonly Lock _gate = new();
     private World _world;
     private bool _autostart;
+    private int _seq;
 
     public PretendPc(string scene)
     {
@@ -60,6 +61,9 @@ internal sealed class PretendPc
             case "held":
                 Do("hold", "focusrite", true);
                 break;
+            case "refused":
+                _world = _world with { Apps = [.. _world.Apps.Select(a => a.Id == "spotify.exe" ? a with { Refused = true } : a)] };
+                break;
             case "loop":
                 routes =
                 [
@@ -97,6 +101,7 @@ internal sealed class PretendPc
     {
         lock (_gate)
         {
+            _seq = message.Seq;
             switch (message)
             {
                 case Edit edit:
@@ -119,7 +124,7 @@ internal sealed class PretendPc
     {
         lock (_gate)
         {
-            return new StateMessage(_editor.Config, _world, Planner.Build(_editor.Config, _world), _editor.CanUndo, _autostart);
+            return new StateMessage(_editor.Config, _world, Planner.Build(_editor.Config, _world), _editor.CanUndo, _autostart, _seq);
         }
     }
 
@@ -151,6 +156,7 @@ internal sealed class PretendPc
                 "hold" => _world with { Outputs = Change(_world.Outputs, id, d => d with { Held = on }) },
                 "defaultOut" => _world with { DefaultOut = id },
                 "play" => _world with { Apps = [.. _world.Apps.Select(a => a.Id == id ? a with { Playing = on } : a)] },
+                "remove" => _world with { Outputs = _world.Outputs.RemoveAll(d => d.Id == id) },
                 "close" => _world with { Apps = _world.Apps.RemoveAll(a => a.Id == id) },
                 _ => throw new ArgumentOutOfRangeException(nameof(action)),
             };

@@ -10,9 +10,9 @@ public static class Planner
         var gates = config.Routes.ToDictionary(r => r.Id, r => ReadGate(config, world, r));
         var connections = config.Routes.SelectMany(r => Expand(world, r, gates[r.Id].Gate)).ToList();
 
-        Claim(world, connections);
         var quietReady = IsQuietReady(config, world, connections);
-        var parked = ChooseParked(world, connections, quietReady);
+        Claim(world, connections, quietReady);
+        var parked = ChooseParked(connections);
         LeaveOwnSoundAlone(world, connections, parked);
         connections.AddRange(OwnSound(world, parked));
         MarkSounding(world, connections);
@@ -75,7 +75,7 @@ public static class Planner
     /// Gives each source and device pair to one connection. Higher routes go first. Inside a route a
     /// device picked by name goes before the Windows default, because its level and delay were set for it.
     /// </summary>
-    private static void Claim(World world, List<Connection> connections)
+    private static void Claim(World world, List<Connection> connections, bool quietReady)
     {
         var claims = new Dictionary<(string Source, string Device), int>();
         var feeds = new Feeds();
@@ -95,6 +95,12 @@ public static class Planner
             if (world.Output(connection.Device) is not { Connected: true } output)
             {
                 connections[index] = connection with { Status = ConnectionStatus.Missing };
+                continue;
+            }
+
+            if (Obstacle(world, connection, quietReady) is { } obstacle)
+            {
+                connections[index] = connection with { Status = obstacle };
                 continue;
             }
 
@@ -118,6 +124,19 @@ public static class Planner
         }
     }
 
+    /// <summary>Why mixr cannot take this app's sound at all. Such a connection claims no device, so a lower route can still use it.</summary>
+    private static ConnectionStatus? Obstacle(World world, Connection connection, bool quietReady)
+    {
+        if (connection.Source.Kind != SourceKind.App)
+        {
+            return null;
+        }
+
+        return world.App(connection.Source.Id!) is { Refused: true } ? ConnectionStatus.Refused
+            : connection.Only && !quietReady ? ConnectionStatus.NoQuiet
+            : null;
+    }
+
     /// <summary>The output whose sound this source carries, if it carries one.</summary>
     private static string? HeardDevice(World world, ResolvedSource source) => source.Kind switch
     {
@@ -133,50 +152,36 @@ public static class Planner
         && !connections.Any(c => c.Status != ConnectionStatus.Inactive && (c.Device == quiet.Id || HeardDevice(world, c.Source) == quiet.Id));
 
     /// <summary>An app leaves its own output only when mixr has somewhere working to play it.</summary>
-    private static HashSet<string> ChooseParked(World world, List<Connection> connections, bool quietReady)
-    {
-        if (!quietReady)
-        {
-            return [];
-        }
+    private static HashSet<string> ChooseParked(List<Connection> connections) =>
+        [.. connections.Where(c => c.Only && c.Present && Winner(connections, c).Status == ConnectionStatus.Ok).Select(c => c.Source.Id!)];
 
-        return [.. connections.Where(c => c.Only && c.Present && Works(connections, c)).Select(c => c.Source.Id!)];
-    }
-
-    private static bool Works(List<Connection> connections, Connection connection) =>
-        connection.Status == ConnectionStatus.Ok
-        || (connection.CoveredBy is { } winner && connections[winner].Status == ConnectionStatus.Ok);
+    /// <summary>The connection that decides how this source plays on this device.</summary>
+    private static Connection Winner(List<Connection> connections, Connection connection) =>
+        connection.CoveredBy is { } winner ? connections[winner] : connection;
 
     private static void LeaveOwnSoundAlone(World world, List<Connection> connections, HashSet<string> parked)
     {
-        var refused = connections
-            .Where(c => c.Only && c.Present && Works(connections, c) && !parked.Contains(c.Source.Id!))
-            .Select(c => c.Source.Id)
-            .ToHashSet();
-
         for (var i = 0; i < connections.Count; i++)
         {
             var c = connections[i];
-            if (c.Source.Kind != SourceKind.App || c.Status != ConnectionStatus.Ok || parked.Contains(c.Source.Id!))
-            {
-                continue;
-            }
-
-            if (c.Only && refused.Contains(c.Source.Id))
-            {
-                connections[i] = c with { Status = ConnectionStatus.NoQuiet };
-            }
-            else if (world.App(c.Source.Id!) is { } app && c.Device == (app.OwnOutput ?? world.DefaultOut))
+            if (c is { Status: ConnectionStatus.Ok, Source.Kind: SourceKind.App }
+                && !parked.Contains(c.Source.Id!)
+                && world.App(c.Source.Id!) is { } app
+                && c.Device == OwnDevice(world, app)?.Id)
             {
                 connections[i] = c with { Status = ConnectionStatus.Already };
             }
         }
     }
 
+    /// <summary>Where Windows plays the app. An app whose own output is gone falls back to the default.</summary>
+    private static Device? OwnDevice(World world, App app) =>
+        world.Output(app.OwnOutput) is { Connected: true } own ? own : world.Output(world.DefaultOut);
+
     private static IEnumerable<Connection> OwnSound(World world, HashSet<string> parked) =>
         from app in world.Apps
         where !parked.Contains(app.Id)
-        let output = world.Output(app.OwnOutput) is { Connected: true } own ? own : world.Output(world.DefaultOut)
+        let output = OwnDevice(world, app)
         select new Connection(
             Connection.Windows,
             new ResolvedSource(SourceKind.App, app.Id),
@@ -232,7 +237,7 @@ public static class Planner
 
     private static RouteState ActiveState(World world, List<Connection> mine, List<Connection> all)
     {
-        var good = mine.Where(c => c.Status == ConnectionStatus.Already || Works(all, c)).ToList();
+        var good = mine.Select(c => Winner(all, c)).Where(c => c.Status is ConnectionStatus.Ok or ConnectionStatus.Already).ToList();
         if (good.Count == 0)
         {
             return RouteState.Stuck;
@@ -244,9 +249,7 @@ public static class Planner
         }
 
         var sounding = good.Any(c =>
-            c.Sounding
-            || (c.CoveredBy is { } winner && all[winner].Sounding)
-            || (c.Status == ConnectionStatus.Already && world.App(c.Source.Id!) is { Playing: true }));
+            c.Sounding || (c.Status == ConnectionStatus.Already && world.App(c.Source.Id!) is { Playing: true }));
         return sounding ? RouteState.Playing : RouteState.Silent;
     }
 

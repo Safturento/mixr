@@ -2,17 +2,17 @@ using System.Globalization;
 
 namespace Mixr.Windows;
 
-/// <summary>A plain text log next to the config. Starts over when it grows past a megabyte.</summary>
+/// <summary>A plain text log in <see cref="AppFolder"/>. Starts over when it grows past a megabyte.</summary>
 public static class Log
 {
     private const long MaxBytes = 1_000_000;
     private static readonly Lock Gate = new();
     private static string? _path;
 
-    public static void Open(string folder)
+    public static void Open()
     {
-        Directory.CreateDirectory(folder);
-        _path = Path.Combine(folder, "mixr.log");
+        Directory.CreateDirectory(AppFolder.Path);
+        _path = Path.Combine(AppFolder.Path, "mixr.log");
         if (new FileInfo(_path) is { Exists: true, Length: > MaxBytes })
         {
             File.Move(_path, _path + ".old", overwrite: true);

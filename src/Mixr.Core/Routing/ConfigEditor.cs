@@ -82,7 +82,7 @@ public sealed class ConfigEditor(Config initial, TimeProvider clock)
         return true;
     }
 
-    /// <summary>On a fresh config, takes the only virtual output as the quiet device. With several, the user picks.</summary>
+    /// <summary>For a first run: takes the only virtual output as the quiet device. With several, the user picks.</summary>
     public bool PickQuietDevice(World world)
     {
         if (Config is not { QuietDevice: null, Routes.IsEmpty: true } || CanUndo)
