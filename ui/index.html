@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mixr</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="app" aria-label="mixr">
+  <h1 class="sr">mixr</h1>
+  <header id="titlebar"></header>
+  <div id="map"><div id="board">
+    <svg id="wires" aria-hidden="true"></svg>
+    <section class="col src" aria-label="Sources"></section>
+    <section class="col lanes" aria-label="Routes"></section>
+    <section class="col out" aria-label="Outputs"></section>
+  </div></div>
+  <section id="drawer" aria-label="Details"></section>
+  <div id="picker" role="dialog" aria-label="Choose" hidden></div>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>
