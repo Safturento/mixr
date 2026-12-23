@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Mixr.Core.Routing;
+using Mixr.Core.Updates;
 
 namespace Mixr.Core;
 
@@ -9,6 +10,7 @@ namespace Mixr.Core;
 [JsonDerivedType(typeof(Ready), "ready")]
 [JsonDerivedType(typeof(FollowWindows), "followWindows")]
 [JsonDerivedType(typeof(SetAutostart), "setAutostart")]
+[JsonDerivedType(typeof(InstallUpdate), "installUpdate")]
 [JsonDerivedType(typeof(Edit.PutRoute), "putRoute")]
 [JsonDerivedType(typeof(Edit.DeleteRoute), "deleteRoute")]
 [JsonDerivedType(typeof(Edit.MoveRoute), "moveRoute")]
@@ -27,11 +29,15 @@ public abstract record UiMessage
     public sealed record FollowWindows(string App) : UiMessage;
 
     public sealed record SetAutostart(bool On) : UiMessage;
+
+    /// <summary>"Install now" and "Try again". The tray answers it, not the engine.</summary>
+    public sealed record InstallUpdate : UiMessage;
 }
 
 /// <summary>Everything the UI draws. Always sent whole, so a missed message is repaired by the next.</summary>
 /// <param name="Seq">The last window message this state includes. The window skips states older than its own edits.</param>
-public sealed record StateMessage(Config Config, World World, Plan Plan, bool CanUndo, bool Autostart, int Seq, string Type = "state");
+/// <param name="Update">Added by the tray. The engine does not know about updates and leaves it null.</param>
+public sealed record StateMessage(Config Config, World World, Plan Plan, bool CanUndo, bool Autostart, int Seq, UpdateState? Update = null, string Type = "state");
 
 /// <summary>Loudness by source key and by output key, 0 to 1.</summary>
 public sealed record MetersMessage(ImmutableDictionary<string, float> Sources, ImmutableDictionary<string, float> Outputs, string Type = "meters");
