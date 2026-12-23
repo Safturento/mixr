@@ -129,6 +129,8 @@ var
   MixrStopped: Boolean;    { no mixr process holds its file any more }
   InstallDone: Boolean;
   RemovalStarted: Boolean;
+  Reinstall: Boolean;
+  TasksPreset: Boolean;
 
 function MixrExe: String;
 begin
@@ -219,16 +221,20 @@ begin
   Result := True;
 end;
 
-{ A first install starts checked. A reinstall follows the Run value, which the app's Settings own. }
-procedure InitializeWizard;
+function HasMixr(const Folder: String): Boolean;
 begin
-  if FileExists(AddBackslash(WizardDirValue) + 'bin\mixr.exe') or FileExists(AddBackslash(WizardDirValue) + 'mixr.exe') then
-  begin
-    if RegValueExists(HKCU, RunKey, AutostartValue) then
-      WizardSelectTasks('autostart')
-    else
-      WizardSelectTasks('!autostart');
-  end;
+  Result := FileExists(AddBackslash(Folder) + 'bin\mixr.exe') or FileExists(AddBackslash(Folder) + 'mixr.exe');
+end;
+
+{ A first install starts checked. A reinstall follows the Run value, which the app's Settings own.
+  Setup fills the list of tasks when it shows the page, so an earlier choice would be lost. }
+procedure PresetAutostart;
+begin
+  if TasksPreset then
+    Exit;
+  TasksPreset := True;
+  if HasMixr(WizardDirValue) and not RegValueExists(HKCU, RunKey, AutostartValue) then
+    WizardSelectTasks('!autostart');
 end;
 
 { Setup deletes and replaces whole folders in here, so it must not be a folder with somebody else's files. }
@@ -267,6 +273,7 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
+  Reinstall := HasMixr(ExpandConstant('{app}'));
   if not IsFolderForMixr(ExpandConstant('{app}')) then
     Result := FolderInUse
   else if not StopMixr then
@@ -352,9 +359,16 @@ begin
   DelTree(App + '*.xml', False, True, False);
 end;
 
+{ Nobody saw the checkbox in a silent reinstall, so the value stays as it was. Its folder can have changed. }
 procedure WriteAutostart;
+var
+  Wanted: Boolean;
 begin
-  if WizardIsTaskSelected('autostart') then
+  if WizardSilent and Reinstall then
+    Wanted := RegValueExists(HKCU, RunKey, AutostartValue)
+  else
+    Wanted := WizardIsTaskSelected('autostart');
+  if Wanted then
     RegWriteStringValue(HKCU, RunKey, AutostartValue, '"' + MixrExe + '" --tray')
   else
     RegDeleteValue(HKCU, RunKey, AutostartValue);
@@ -390,6 +404,8 @@ end;
 
 procedure CurPageChanged(CurPageID: Integer);
 begin
+  if CurPageID = wpSelectTasks then
+    PresetAutostart;
   if (CurPageID = wpFinished) and not InstallDone then
   begin
     WizardForm.FinishedHeadingLabel.Caption := 'mixr was not installed';

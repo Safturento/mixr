@@ -405,6 +405,19 @@ try {
     Assert ((Invoke-Setup $SetupB @() 'reinstall-without-run.log') -eq 0) 'setup B without /update exits with 0'
     Assert ($null -eq (Get-RunValue 'mixr')) 'a reinstall without a Run value leaves it off'
     Assert (@(Get-Apps).Count -eq 0) 'a silent wizard run stops mixr and does not start it'
+    try {
+        Start-Process -FilePath $SetupB | Out-Null
+        Wait-Until 60 'the wizard window' { Get-WizardWindow } | Out-Null
+        Start-Sleep -Seconds 2
+        Save-WizardWindow 'wizard-reinstall-1-welcome.png'
+        Send-Keys '%n'
+        Save-WizardWindow 'wizard-reinstall-2-tasks-unchecked.png'
+    }
+    catch { Write-Host "::warning::Reinstall screenshots incomplete: $($_.Exception.Message)" }
+    finally {
+        Get-WizardWindow | Stop-Process -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Seconds 3
+    }
     Set-ItemProperty -Path $runKey -Name 'mixr' -Value '"C:\elsewhere\mixr.exe" --tray'
     Assert ((Invoke-Setup $SetupB @() 'reinstall-with-run.log') -eq 0) 'setup B exits with 0 again'
     Assert ((Get-RunValue 'mixr') -ieq $expectedRun) 'a reinstall with a Run value writes it for this folder'
