@@ -126,7 +126,7 @@ function Start-MixrTray {
     Start-Process -FilePath $appExe -ArgumentList '--tray' | Out-Null
     Wait-Until 30 'mixr to start' { Get-Apps } | Out-Null
     Start-Sleep -Seconds 5
-    Assert ((Get-Apps).Count -ge 1) 'mixr is still running 5 s after it started'
+    Assert (@(Get-Apps).Count -ge 1) 'mixr is still running 5 s after it started'
 }
 
 function Remove-Installed {
@@ -259,7 +259,7 @@ if (Test-Path $themeKey) { $originalTheme = Get-ItemProperty -Path $themeKey }
 
 try {
     Step 'Clean start'
-    Assert ((Get-MixrProcesses).Count -eq 0) 'no mixr runs on this machine'
+    Assert (@(Get-MixrProcesses).Count -eq 0) 'no mixr runs on this machine'
     Assert (-not (Test-Path $appDir)) "$appDir does not exist yet"
     Assert (-not (Test-Path $dataDir)) "$dataDir does not exist yet"
     Assert ($null -eq (Get-RunValue 'mixr')) 'there is no Run value yet'
@@ -282,6 +282,14 @@ try {
     } | Out-Null
     $env:MIXR_UPDATE_FEED = $feed
     Write-Host "MIXR_UPDATE_FEED=$feed"
+
+    Step 'A folder with other files is refused'
+    $foreign = Join-Path ([System.IO.Path]::GetTempPath()) 'mixr-foreign'
+    New-Item -ItemType Directory -Force (Join-Path $foreign 'bin') | Out-Null
+    Set-Content (Join-Path $foreign 'bin\mine.txt') 'mine'
+    Assert ((Invoke-Setup $SetupA @("/DIR=`"$foreign`"") 'foreign.log') -ne 0) 'setup refuses the folder'
+    Assert ((Get-Content (Join-Path $foreign 'bin\mine.txt')) -eq 'mine') 'the files in it are untouched'
+    Assert (-not (Test-Path $uninstallKey)) 'nothing was installed'
 
     Step 'Takeover of a hand-copied install without an uninstaller'
     New-Item -ItemType Directory -Force (Join-Path $appDir 'ui') | Out-Null
@@ -309,10 +317,10 @@ try {
     Assert ($entry.DisplayName -eq 'mixr' -and $entry.DisplayVersion -eq $VersionA) "the uninstall entry says mixr $VersionA"
     Assert (Test-Path $startMenuLink) 'the Start menu entry exists'
     Assert ((Get-RunValue 'mixr') -ieq $expectedRun) 'a first install starts with Windows: the Run value is set'
-    Assert ((Get-Apps).Count -eq 0) 'a silent install does not start mixr'
+    Assert (@(Get-Apps).Count -eq 0) 'a silent install does not start mixr'
     Assert-QuitEventClear
     # Setup starts the guard at the end. It leaves at once when nothing is parked.
-    Wait-Until 30 'the first guard to leave' { (Get-Guards).Count -eq 0 } | Out-Null
+    Wait-Until 30 'the first guard to leave' { @(Get-Guards).Count -eq 0 } | Out-Null
     $runAfterInstall = Get-RunValue 'mixr'
 
     Step 'Automatic update from A to B'
@@ -329,7 +337,7 @@ try {
     $parkedJson = ConvertTo-Json -InputObject @($parkedEntry) -Compress -Depth 4
     Write-Utf8 $parkedFile $parkedJson
     Start-MixrTray
-    $firstApp = (Get-Apps)[0].ProcessId
+    $firstApp = @(Get-Apps)[0].ProcessId
     $oldGuards = @(Get-Guards | ForEach-Object { $_.ProcessId })
     Write-Host "mixr A runs as process $firstApp, guards: $($oldGuards -join ', ')"
     $waited = [System.Diagnostics.Stopwatch]::StartNew()
@@ -342,7 +350,7 @@ try {
     Assert (-not (Test-Path (Join-Path $appDir 'next')) -and -not (Test-Path (Join-Path $appDir 'previous'))) 'no half of the swap is left'
     $entry = Get-ItemProperty -LiteralPath $uninstallKey
     Assert ($entry.DisplayVersion -eq $VersionB) "the uninstall entry says $VersionB"
-    Assert ((Get-Apps).Count -eq 1 -and (Get-Apps)[0].CommandLine -match '--tray') 'mixr runs again, in the tray'
+    Assert (@(Get-Apps).Count -eq 1 -and @(Get-Apps)[0].CommandLine -match '--tray') 'mixr runs again, in the tray'
     Assert ((Get-Content $parkedFile -Raw) -match 'mixr-test-app\.exe') 'parked.json survived the update'
     Assert (@($oldGuards | Where-Object { Get-Process -Id $_ -ErrorAction SilentlyContinue }).Count -eq 0) 'the guards of version A are gone'
     Wait-Until 60 'a guard of the new version' {
@@ -360,8 +368,17 @@ try {
     Copy-Item $SetupB (Join-Path $updates "mixr-setup-$VersionB.exe")
     Copy-Item (Join-Path $feedFolder 'update.json') (Join-Path $updates 'ready.json')
     Start-Process -FilePath $appExe -ArgumentList '--tray' | Out-Null
-    Wait-Until 60 "version $VersionB right after the start" { (Get-ExeVersion $appExe) -eq $VersionB -and (Get-Apps).Count -eq 1 } | Out-Null
+    Wait-Until 60 "version $VersionB right after the start" { (Get-ExeVersion $appExe) -eq $VersionB -and @(Get-Apps).Count -eq 1 } | Out-Null
     Write-Host 'ok  it went in without waiting for silence'
+
+    Step 'A swap that broke off between its two moves is repaired'
+    Stop-Mixr
+    Start-Sleep -Seconds 2
+    Rename-Item $binDir 'previous'
+    Assert ((Invoke-Setup $SetupB @('/update=tray') 'broken-swap.log') -eq 0) 'setup B exits with 0'
+    Assert ((Get-ExeVersion $appExe) -eq $VersionB) 'mixr.exe is back'
+    Assert (-not (Test-Path (Join-Path $appDir 'previous'))) 'the backup is gone'
+    Wait-Until 60 'mixr to run' { @(Get-Apps).Count -eq 1 } | Out-Null
 
     Step 'A setup that does nothing: mixr starts anyway and does not try again'
     Assert ((Invoke-Setup $SetupA @() 'back-to-a-again.log') -eq 0) 'setup A puts the older version back'
@@ -373,21 +390,21 @@ try {
     Assert ((Get-ExeVersion $appExe) -eq $VersionA) 'the installed version still runs'
     Assert ((Get-Content (Join-Path $updates 'tried') -Raw).Trim() -eq $VersionB) 'the try is on record'
     Assert ((Invoke-Setup $SetupB @('/update=tray') 'to-b.log') -eq 0) 'setup B installs over it'
-    Wait-Until 60 'mixr B in the tray' { (Get-ExeVersion $appExe) -eq $VersionB -and (Get-Apps).Count -eq 1 } | Out-Null
+    Wait-Until 60 'mixr B in the tray' { (Get-ExeVersion $appExe) -eq $VersionB -and @(Get-Apps).Count -eq 1 } | Out-Null
 
     Step 'A Run value removed before an update stays removed'
     Remove-ItemProperty -Path $runKey -Name 'mixr'
-    $beforeApp = (Get-Apps)[0].ProcessId
+    $beforeApp = @(Get-Apps)[0].ProcessId
     Assert ((Invoke-Setup $SetupB @('/update=tray') 'update-without-run.log') -eq 0) 'setup B with /update=tray exits with 0'
     Assert ($null -eq (Get-RunValue 'mixr')) 'the Run value is still removed after the update'
     Wait-Until 60 'mixr to come back after the update' { @(Get-Apps | Where-Object { $_.ProcessId -ne $beforeApp }).Count -ge 1 } | Out-Null
-    Assert ((Get-Apps)[0].CommandLine -match '--tray') 'mixr came back in the tray'
+    Assert (@(Get-Apps)[0].CommandLine -match '--tray') 'mixr came back in the tray'
     Assert-QuitEventClear
 
     Step 'A wizard run follows the Run value'
     Assert ((Invoke-Setup $SetupB @() 'reinstall-without-run.log') -eq 0) 'setup B without /update exits with 0'
     Assert ($null -eq (Get-RunValue 'mixr')) 'a reinstall without a Run value leaves it off'
-    Assert ((Get-Apps).Count -eq 0) 'a silent wizard run stops mixr and does not start it'
+    Assert (@(Get-Apps).Count -eq 0) 'a silent wizard run stops mixr and does not start it'
     Set-ItemProperty -Path $runKey -Name 'mixr' -Value '"C:\elsewhere\mixr.exe" --tray'
     Assert ((Invoke-Setup $SetupB @() 'reinstall-with-run.log') -eq 0) 'setup B exits with 0 again'
     Assert ((Get-RunValue 'mixr') -ieq $expectedRun) 'a reinstall with a Run value writes it for this folder'
@@ -400,7 +417,7 @@ try {
     Write-Host "uninstaller exit code $code"
     Assert (Test-Path $appExe) 'mixr.exe is still installed'
     Assert (Test-Path $uninstallKey) 'the uninstall entry is still there'
-    Wait-Until 30 'mixr and its guard to come back' { (Get-Apps).Count -eq 1 -and (Get-Guards).Count -ge 1 } | Out-Null
+    Wait-Until 30 'mixr and its guard to come back' { @(Get-Apps).Count -eq 1 -and @(Get-Guards).Count -ge 1 } | Out-Null
     Write-Host 'ok  mixr and its guard run again'
     Assert ((Get-Content $parkedFile -Raw) -match 'mixr-test-app\.exe') 'parked.json is kept'
     Assert ($null -ne (Get-RunValue 'mixr')) 'the Run value is kept'
@@ -422,7 +439,7 @@ try {
     Assert (-not (Test-Path $uninstallKey)) 'the uninstall entry is gone'
     Assert (-not (Test-Path $startMenuLink)) 'the Start menu entry is gone'
     Assert ($null -eq (Get-RunValue 'mixr') -and $null -eq (Get-RunValue 'mixr recovery')) 'both Run values are gone'
-    Assert ((Get-MixrProcesses).Count -eq 0) 'no mixr process is left'
+    Assert (@(Get-MixrProcesses).Count -eq 0) 'no mixr process is left'
     $left = @(Get-ChildItem $dataDir -Force | ForEach-Object { $_.Name })
     Assert ($left.Count -eq 1 -and $left[0] -eq 'config.json') "only config.json is left in the data folder (found: $($left -join ', '))"
     Assert-QuitEventClear

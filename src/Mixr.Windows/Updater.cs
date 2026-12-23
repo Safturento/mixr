@@ -101,6 +101,12 @@ public sealed class Updater : IDisposable
                 }
             }
 
+            if (!setup.HasExited)
+            {
+                // It must not stop mixr later, when routes run.
+                setup.Kill(entireProcessTree: true);
+            }
+
             Log.Write("setup did not take over, so mixr starts as it is");
         }
         catch (Exception e)
@@ -249,6 +255,7 @@ public sealed class Updater : IDisposable
             Offer(manifest, ready: true);
         }
 
+        _feed.MarkReady(manifest);
         _feed.Delete(manifest.Version);
     }
 

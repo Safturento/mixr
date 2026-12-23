@@ -190,6 +190,7 @@ public sealed class UpdateFeedTests : IDisposable
     {
         Assert.Null(OpenFeed().ReadReady());
         await OpenFeed().DownloadAsync(_manifest, default);
+        OpenFeed().MarkReady(_manifest);
         OpenFeed().Delete(_manifest.Version);
         _site.Clear();
 

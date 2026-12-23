@@ -52,8 +52,9 @@ Run 'dotnet publish' $dotnet.Source @(
     "-p:Version=$Version", '-p:DebugType=none', '-p:DebugSymbols=false', '--nologo', '-v', 'quiet', '-o', $publish)
 if (-not (Test-Path (Join-Path $publish 'mixr.exe'))) { Fail "dotnet publish did not produce $publish\mixr.exe." }
 
+$fileCount = @(Get-ChildItem $publish -Recurse -File).Count
 Run 'ISCC' $iscc @(
-    "/DAppVersion=$Version", "/DPublishDir=$publish", "/O$OutputDir", '/Fmixr-setup', '/Qp', (Join-Path $root 'installer\mixr.iss'))
+    "/DAppVersion=$Version", "/DPublishDir=$publish", "/DFileCount=$fileCount", "/O$OutputDir", '/Fmixr-setup', '/Qp', (Join-Path $root 'installer\mixr.iss'))
 
 $setup = Join-Path $OutputDir 'mixr-setup.exe'
 if (-not (Test-Path $setup)) { Fail "ISCC did not produce $setup." }

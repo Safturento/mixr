@@ -15,6 +15,9 @@
 #ifndef PublishDir
   #error Pass the folder with the published app: ISCC /DPublishDir=C:\path\to\publish
 #endif
+#ifndef FileCount
+  #error Pass the number of files in that folder: ISCC /DFileCount=300
+#endif
 
 ; Setup and uninstall share the quit event, so only one of them may run.
 #define MaintenanceMutex "mixr-setup"
@@ -103,6 +106,7 @@ const
   StopTimeoutMs = 60000;
   RetryMs = 250;
   MoveTries = 60;
+  FolderInUse = 'This folder has other files in it. Choose an empty folder for mixr.';
   StopStillRunning = 'mixr is still running. Quit mixr from its tray icon, then try again.';
 
 function CreateEventW(Attributes: THandle; ManualReset, InitialState: Integer; Name: String): THandle;
@@ -227,10 +231,44 @@ begin
   end;
 end;
 
+{ Setup deletes and replaces whole folders in here, so it must not be a folder with somebody else's files. }
+function IsFolderForMixr(const Folder: String): Boolean;
+var
+  Found: TFindRec;
+  Path: String;
+begin
+  Path := AddBackslash(Folder);
+  Result := FileExists(Path + 'bin\mixr.exe') or FileExists(Path + 'previous\mixr.exe') or FileExists(Path + 'mixr.exe');
+  if Result or not FindFirst(Path + '*', Found) then
+  begin
+    Result := True;
+    Exit;
+  end;
+  Result := True;
+  try
+    repeat
+      { A run that broke off can leave only "next" and the uninstaller. }
+      if (Found.Name <> '.') and (Found.Name <> '..') and (Found.Name <> 'next') and (Pos('unins', Found.Name) = 0) then
+        Result := False;
+    until not FindNext(Found);
+  finally
+    FindClose(Found);
+  end;
+end;
+
+function NextButtonClick(CurPageID: Integer): Boolean;
+begin
+  Result := (CurPageID <> wpSelectDir) or IsFolderForMixr(WizardDirValue);
+  if not Result then
+    MsgBox(FolderInUse, mbError, MB_OK);
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
-  if not StopMixr then
+  if not IsFolderForMixr(ExpandConstant('{app}')) then
+    Result := FolderInUse
+  else if not StopMixr then
     Result := StopStillRunning;
 end;
 
@@ -249,6 +287,25 @@ begin
   end;
 end;
 
+function CountFiles(const Folder: String): Integer;
+var
+  Found: TFindRec;
+begin
+  Result := 0;
+  if not FindFirst(Folder + '\*', Found) then
+    Exit;
+  try
+    repeat
+      if Found.Attributes and FILE_ATTRIBUTE_DIRECTORY = 0 then
+        Result := Result + 1
+      else if (Found.Name <> '.') and (Found.Name <> '..') then
+        Result := Result + CountFiles(Folder + '\' + Found.Name);
+    until not FindNext(Found);
+  finally
+    FindClose(Found);
+  end;
+end;
+
 { Puts the unpacked version in place. When that fails, the old one is back where it was. }
 function SwapIn: Boolean;
 var
@@ -257,6 +314,16 @@ begin
   Bin := ExpandConstant('{app}\bin');
   Next := ExpandConstant('{app}\next');
   Previous := ExpandConstant('{app}\previous');
+  { A person can choose to skip a file that Windows refuses to write. }
+  Result := CountFiles(Next) = {#FileCount};
+  if not Result then
+  begin
+    Log('Files are missing from the unpacked version.');
+    Exit;
+  end;
+  { An earlier swap broke off between its two moves. }
+  if DirExists(Previous) and not DirExists(Bin) then
+    MoveFolder(Previous, Bin);
   DelTree(Previous, True, True, True);
   Result := (not DirExists(Bin)) or MoveFolder(Bin, Previous);
   if Result then
@@ -325,7 +392,7 @@ begin
   if (CurPageID = wpFinished) and not InstallDone then
   begin
     WizardForm.FinishedHeadingLabel.Caption := 'mixr was not installed';
-    WizardForm.FinishedLabel.Caption := 'Another program is using the mixr folder. Close it, then run this setup again. A version that was installed before still works.';
+    WizardForm.FinishedLabel.Caption := 'Some files could not be written, or another program is using the mixr folder. Run this setup again. A version that was installed before still works.';
     WizardForm.RunList.Visible := False;
     if WizardForm.RunList.Items.Count > 0 then
       WizardForm.RunList.Checked[0] := False;
@@ -352,7 +419,10 @@ begin
       StartMixr('', SW_SHOWNORMAL)
     else
       StartMixr('--tray', SW_SHOWNORMAL);
-  end;
+  end
+  else if (not InstallDone) and MixrStopped then
+    { Only the guard ran, or nothing. It still has to put back apps that were closed. }
+    StartMixr('--guard', SW_HIDE);
 end;
 
 { ---- Uninstall ---- }
@@ -369,11 +439,15 @@ begin
     Result := Result + 1;
 end;
 
-{ Anything but a missing file or an empty list counts as entries, also a file that cannot be read. }
+{ Anything but a missing file or an empty list counts as entries, also a file that cannot be read.
+  mixr renames a damaged journal to .bad, and nobody knows what was in it. }
 function JournalIsEmpty: Boolean;
 var
   Raw: AnsiString;
 begin
+  Result := False;
+  if FileExists(ParkedFile + '.bad') then
+    Exit;
   Result := not FileExists(ParkedFile);
   if not Result and LoadStringFromFile(ParkedFile, Raw) then
     Result := Trim(String(Raw)) = '[]';
@@ -483,7 +557,6 @@ begin
     begin
       DeleteFile(Data + '\parked.json');
       DeleteFile(Data + '\parked.json.new');
-      DeleteFile(Data + '\parked.json.bad');
     end;
     RemoveDir(Data);
   end;

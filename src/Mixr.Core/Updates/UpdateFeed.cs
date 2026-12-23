@@ -63,6 +63,9 @@ public sealed class UpdateFeed(HttpClient http, Uri feed, string folder)
         }
     }
 
+    /// <summary>Lets the next run find this download with <see cref="ReadReady"/>.</summary>
+    public void MarkReady(UpdateManifest manifest) => File.WriteAllText(Path.Combine(folder, ReadyName), manifest.ToJson());
+
     /// <summary>Downloads through a <c>.part</c> file and renames it when the hash is right.</summary>
     /// <exception cref="InvalidDataException">The hash differs. A new release can appear between the two downloads, and the next check repairs it.</exception>
     public async Task DownloadAsync(UpdateManifest manifest, CancellationToken cancel)
@@ -94,7 +97,6 @@ public sealed class UpdateFeed(HttpClient http, Uri feed, string folder)
             }
 
             File.Move(part, target, overwrite: true);
-            await File.WriteAllTextAsync(Path.Combine(folder, ReadyName), manifest.ToJson(), cancel);
         }
         finally
         {

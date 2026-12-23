@@ -103,7 +103,8 @@ jobs:
         working-directory: release
         # An old run that is started again must not take the update feed back to its version.
         run: |
-          newest=$(gh release view --json tagName --jq .tagName || echo v0.0.0)
-          latest=$([ "$(printf '%s\n' "$newest" "v$VERSION" | sort -V | tail -1)" = "v$VERSION" ] && echo true || echo false)
+          released=$(gh release list --exclude-drafts --limit 100 --json tagName --jq '.[].tagName')
+          newest=$(printf '%s\n' "$released" "v$VERSION" | sort -V | tail -1)
+          latest=$([ "$newest" = "v$VERSION" ] && echo true || echo false)
           gh release create "v$VERSION" mixr-setup.exe update.json \
             --target "$GITHUB_SHA" --title "mixr $VERSION" --generate-notes --latest="$latest"
