@@ -53,11 +53,11 @@ All streams use shared mode, so mixr never blocks another app from a device. Whe
 
 The setup program is the only thing that replaces mixr's files, whether a person runs the wizard or mixr starts it silently for an update.
 
-A running program cannot be replaced, and both mixr and its guard run from `mixr.exe`. Setup therefore sets the event `Local\mixr-quit`. mixr quits as if the person had chosen Quit, which puts apps back. The guard leaves after its current try, also when a closed app is still parked. Any mixr that starts while the event is set leaves at once. Setup then replaces the files, resets the event, and starts the guard and mixr again. The journal stays on disk throughout, so the new version finishes what the old one started.
+A running program cannot be replaced, and both mixr and its guard run from `mixr.exe`. Setup therefore sets the event `Local\mixr-quit`. mixr quits as if the person had chosen Quit, which puts apps back. The guard leaves after its current try, also when a closed app is still parked. Any mixr that starts while the event is set leaves at once. Setup then unpacks the new version next to the old one, swaps the two folders, resets the event, and starts the guard and mixr again. A run that breaks off before the swap leaves the old version whole. The journal stays on disk throughout, so the new version finishes what the old one started.
 
-`Updater` reads `update.json` from the latest GitHub release and downloads `mixr-setup.exe` next to it. It starts nothing whose SHA-256 differs from the manifest. That catches a damaged or half-replaced download. It does not protect against someone who can publish releases in the repository, because the hash comes from the same place.
+`Updater` reads `update.json` from the latest GitHub release and downloads `mixr-setup.exe` next to it. It checks the SHA-256 from the manifest after the download and again right before it starts the installer. That catches a damaged or half-replaced download. It does not protect against someone who can publish releases in the repository, because the hash comes from the same place.
 
-`UpdatePolicy` decides when an update may interrupt. The rule is a closed window and two minutes without sound in any route. An installer left over from an earlier run also goes in during the first two minutes after mixr starts, because a route from a microphone never counts as silent.
+`UpdatePolicy` decides when an update may interrupt. The rule is a closed window and two minutes without sound in any route. An update that did not get its chance goes in the next time mixr starts, before any route runs. That covers a route from a microphone, which never counts as silent.
 
 mixr writes the version to `updates\tried` before it starts setup, and tries each version once by itself. An update that keeps failing can therefore not restart mixr in a loop.
 

@@ -103,41 +103,28 @@ public class UpdateStateTests
 public class UpdatePolicyTests
 {
     private static readonly UpdateState Ready = new(UpdatePhase.Ready, new Version(0, 1, 40), new Version(0, 1, 41));
-    private static readonly TimeSpan Long = TimeSpan.FromMinutes(30);
-    private static readonly TimeSpan Short = TimeSpan.FromSeconds(30);
 
     [Fact]
     public void It_installs_after_two_quiet_minutes() =>
-        Assert.True(UpdatePolicy.ShouldInstall(Ready, false, TimeSpan.FromMinutes(2), Long, false));
+        Assert.True(UpdatePolicy.ShouldInstall(Ready, false, TimeSpan.FromMinutes(2)));
 
     [Fact]
     public void It_waits_while_a_route_carried_sound_recently() =>
-        Assert.False(UpdatePolicy.ShouldInstall(Ready, false, TimeSpan.FromSeconds(119), Long, false));
+        Assert.False(UpdatePolicy.ShouldInstall(Ready, false, TimeSpan.FromSeconds(119)));
 
     [Fact]
     public void It_waits_while_the_window_is_open() =>
-        Assert.False(UpdatePolicy.ShouldInstall(Ready, true, Long, Long, true));
-
-    [Fact]
-    public void A_left_over_installer_goes_in_right_after_sign_in_even_when_a_microphone_never_goes_quiet() =>
-        Assert.True(UpdatePolicy.ShouldInstall(Ready, false, Short, Short, true));
-
-    [Fact]
-    public void A_left_over_installer_does_not_skip_the_wait_later() =>
-        Assert.False(UpdatePolicy.ShouldInstall(Ready, false, Short, Long, true));
-
-    [Fact]
-    public void An_installer_fetched_in_this_run_does_not_skip_the_wait() =>
-        Assert.False(UpdatePolicy.ShouldInstall(Ready, false, Short, Short, false));
+        Assert.False(UpdatePolicy.ShouldInstall(Ready, true, TimeSpan.FromMinutes(30)));
 
     [Theory]
     [InlineData(UpdatePhase.Development)]
     [InlineData(UpdatePhase.Current)]
     [InlineData(UpdatePhase.CouldNotCheck)]
     [InlineData(UpdatePhase.Downloading)]
+    [InlineData(UpdatePhase.Installing)]
     [InlineData(UpdatePhase.DidNotInstall)]
     public void Only_a_ready_installer_goes_in_by_itself(UpdatePhase phase) =>
-        Assert.False(UpdatePolicy.ShouldInstall(Ready with { Phase = phase }, false, Long, Long, true));
+        Assert.False(UpdatePolicy.ShouldInstall(Ready with { Phase = phase }, false, TimeSpan.FromMinutes(30)));
 }
 
 public sealed class UpdateFeedTests : IDisposable
@@ -195,7 +182,21 @@ public sealed class UpdateFeedTests : IDisposable
 
         Assert.Equal(Installer, await File.ReadAllBytesAsync(Path.Combine(_folder, "mixr-setup-0.1.41.exe")));
         Assert.True(feed.HasInstaller(_manifest));
-        Assert.Equal(["mixr-setup-0.1.41.exe"], Directory.GetFiles(_folder).Select(Path.GetFileName));
+        Assert.DoesNotContain(Directory.GetFiles(_folder), f => f.EndsWith(".part", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task A_later_run_finds_the_download_without_the_feed()
+    {
+        Assert.Null(OpenFeed().ReadReady());
+        await OpenFeed().DownloadAsync(_manifest, default);
+        OpenFeed().Delete(_manifest.Version);
+        _site.Clear();
+
+        Assert.Equal(_manifest, OpenFeed().ReadReady());
+
+        await File.WriteAllTextAsync(OpenFeed().InstallerPath(_manifest.Version), "damaged");
+        Assert.Null(OpenFeed().ReadReady());
     }
 
     [Fact]

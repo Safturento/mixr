@@ -7,6 +7,7 @@ public sealed class UpdateFeed(HttpClient http, Uri feed, string folder)
 {
     public const string InstallerName = "mixr-setup.exe";
     public const string TriedName = "tried";
+    private const string ReadyName = "ready.json";
     private const int MaxManifestBytes = 64 * 1024;
     private static readonly TimeSpan ManifestPatience = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan DownloadPatience = TimeSpan.FromMinutes(15);
@@ -49,6 +50,19 @@ public sealed class UpdateFeed(HttpClient http, Uri feed, string folder)
         }
     }
 
+    /// <summary>The release an earlier run downloaded, without asking the feed. Null when there is none or its installer is damaged.</summary>
+    public UpdateManifest? ReadReady()
+    {
+        try
+        {
+            return UpdateManifest.TryParse(File.ReadAllText(Path.Combine(folder, ReadyName))) is { } manifest && HasInstaller(manifest) ? manifest : null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>Downloads through a <c>.part</c> file and renames it when the hash is right.</summary>
     /// <exception cref="InvalidDataException">The hash differs. A new release can appear between the two downloads, and the next check repairs it.</exception>
     public async Task DownloadAsync(UpdateManifest manifest, CancellationToken cancel)
@@ -80,6 +94,7 @@ public sealed class UpdateFeed(HttpClient http, Uri feed, string folder)
             }
 
             File.Move(part, target, overwrite: true);
+            await File.WriteAllTextAsync(Path.Combine(folder, ReadyName), manifest.ToJson(), cancel);
         }
         finally
         {
@@ -87,7 +102,7 @@ public sealed class UpdateFeed(HttpClient http, Uri feed, string folder)
         }
     }
 
-    /// <summary>Deletes every file except the installer of <paramref name="keep"/> and the <c>tried</c> marker.</summary>
+    /// <summary>Deletes every file except what belongs to <paramref name="keep"/> and the <c>tried</c> marker.</summary>
     public void Delete(Version? keep)
     {
         if (!Directory.Exists(folder))
@@ -95,8 +110,8 @@ public sealed class UpdateFeed(HttpClient http, Uri feed, string folder)
             return;
         }
 
-        var kept = keep is null ? null : Path.GetFileName(InstallerPath(keep));
-        foreach (var path in Directory.EnumerateFiles(folder).Where(p => Path.GetFileName(p) is var name && name != kept && name != TriedName))
+        string[] kept = keep is null ? [TriedName] : [TriedName, ReadyName, Path.GetFileName(InstallerPath(keep))];
+        foreach (var path in Directory.EnumerateFiles(folder).Where(p => !kept.Contains(Path.GetFileName(p))))
         {
             try
             {

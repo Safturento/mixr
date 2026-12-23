@@ -32,6 +32,8 @@ public sealed record UpdateManifest(Version Version, string Sha256)
         return null;
     }
 
+    public string ToJson() => $$"""{"version":"{{Version}}","sha256":"{{Sha256}}"}""";
+
     /// <summary>Accepts exactly <c>major.minor.build</c>, so that two spellings of one release cannot differ.</summary>
     public static bool TryParseVersion(string? text, out Version version)
     {

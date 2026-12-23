@@ -29,6 +29,13 @@ internal static class Program
         Application.SetColorMode(SystemColorMode.System);
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
 
+        var tray = args.Contains("--tray");
+        using var updater = new Updater(typeof(Program).Assembly.GetName().Version!, AppFolder.Path, Updater.FeedFromEnvironment());
+        if (updater.TryInstallReady(windowOpen: !tray, quitRequested))
+        {
+            return;
+        }
+
         using var engineLock = EngineLock.TryTake(LockPatience);
         if (engineLock is null)
         {
@@ -37,8 +44,8 @@ internal static class Program
         }
 
         Guard.Start();
-        using var app = new TrayApp(args.SkipWhile(a => a != "--data").ElementAtOrDefault(1) ?? AppFolder.Path, engineLock, showRequested, quitRequested);
-        if (!args.Contains("--tray"))
+        using var app = new TrayApp(args.SkipWhile(a => a != "--data").ElementAtOrDefault(1) ?? AppFolder.Path, engineLock, updater, showRequested, quitRequested);
+        if (!tray)
         {
             app.ShowWindow();
         }

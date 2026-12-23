@@ -73,7 +73,7 @@ You need WSL with the .NET 10 SDK, and the [.NET 10 desktop runtime](https://dot
 
 ### Releases
 
-Every pull request merged to `main` becomes a release, and installed copies pick it up within about an hour. A merge that changes only Markdown files or `docs` does not.
+Every merge to `main` starts a release, and installed copies download it within about an hour. When several merges come at once, GitHub may skip the ones in between. The last one contains them all. A merge that changes only Markdown files or `docs` does not.
 
 `.github/workflows/build.yml` runs the tests, builds the setup program, and then installs, updates and removes that exact file on a clean Windows machine. It publishes only when all of that passes. Pull requests run the same checks without the release. The version is `0.1.` plus the run number of the workflow.
 

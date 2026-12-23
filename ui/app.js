@@ -297,7 +297,7 @@ function updateRow() {
     installing: [`Installing ${u.available}. mixr restarts in a moment.`, ''],
     didNotInstall: [`${u.available} did not install`, 'bad'],
   }[u.phase];
-  const when = u.phase === 'ready' ? 'mixr installs it by itself when this window is closed and no route has carried sound for 2 minutes. ' : u.phase === 'didNotInstall' ? 'mixr will not try again by itself. ' : '';
+  const when = u.phase === 'ready' ? 'mixr installs it by itself when this window is closed and no route has carried sound for 2 minutes, or the next time mixr starts. ' : u.phase === 'didNotInstall' ? 'mixr will not try again by itself. ' : '';
   return `<div class="row"><span>mixr ${esc(u.running)}</span><span class="truth ${tone}">${esc(text)}</span>${u.canInstall ? `<button class="btn" data-act="install">${u.phase === 'ready' ? 'Install now' : 'Try again'}</button>` : ''}</div>
     ${u.canInstall ? `<p class="note">${when}Installing interrupts all routes for a few seconds.</p>` : ''}`;
 }

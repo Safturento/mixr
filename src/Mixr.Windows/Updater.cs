@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Globalization;
 using Mixr.Core.Updates;
 
 namespace Mixr.Windows;
@@ -16,6 +15,8 @@ public sealed class Updater : IDisposable
     private static readonly TimeSpan CheckEvery = TimeSpan.FromHours(1);
     private static readonly TimeSpan RetrySoon = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan RetryLater = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan SetupPatience = TimeSpan.FromMinutes(1);
+    private static readonly TimeSpan SetupPoll = TimeSpan.FromMilliseconds(100);
 
     private readonly Lock _gate = new();
     private readonly CancellationTokenSource _stop = new();
@@ -29,7 +30,6 @@ public sealed class Updater : IDisposable
     private UpdateManifest? _offer;
     private bool _offerReady;
     private bool _checkFailed;
-    private bool _installerLeftOver;
     private volatile UpdateState _state;
 
     /// <param name="running">The version of this build. 0.0.0 is a development build and never checks.</param>
@@ -51,21 +51,7 @@ public sealed class Updater : IDisposable
 
     public UpdateState State => _state;
 
-    /// <summary>
-    /// The installer was already on disk when this run found it, so nobody was around for the download.
-    /// </summary>
-    public bool InstallerLeftOver
-    {
-        get
-        {
-            lock (_gate)
-            {
-                return _installerLeftOver;
-            }
-        }
-    }
-
-    /// <summary>The feed from <see cref="FeedVariable"/> when it is set, for tests. Otherwise the release feed.</summary>
+    /// <summary>The feed from <see cref="FeedVariable"/> when it is set, for tests on this PC. Otherwise the release feed.</summary>
     public static Uri FeedFromEnvironment()
     {
         var text = Environment.GetEnvironmentVariable(FeedVariable);
@@ -74,12 +60,12 @@ public sealed class Updater : IDisposable
             return DefaultFeed;
         }
 
-        if (Uri.TryCreate(text, UriKind.Absolute, out var feed))
+        if (Uri.TryCreate(text, UriKind.Absolute, out var feed) && feed.IsLoopback)
         {
             return feed;
         }
 
-        Log.Write($"{FeedVariable} is not an address and was ignored");
+        Log.Write($"{FeedVariable} is not an address on this PC and was ignored");
         return DefaultFeed;
     }
 
@@ -91,7 +77,41 @@ public sealed class Updater : IDisposable
         }
     }
 
-    /// <summary>Starts setup for the version in <see cref="State"/>. Writes the <c>tried</c> marker first, so a restart that goes wrong cannot loop.</summary>
+    /// <summary>
+    /// Installs an update that an earlier run downloaded. Call it before routing starts, when there is no sound to interrupt.
+    /// </summary>
+    /// <param name="quitRequested">Setup sets it when it takes over.</param>
+    /// <returns>True when setup has taken over and this process must leave.</returns>
+    public bool TryInstallReady(bool windowOpen, WaitHandle quitRequested)
+    {
+        if (_running == UpdateState.DevelopmentVersion || _feed.ReadReady() is not { } ready || ready.Version <= _running || ready.Version == _tried)
+        {
+            return false;
+        }
+
+        try
+        {
+            using var setup = StartSetup(ready, windowOpen);
+            var giveUpAt = DateTime.UtcNow + SetupPatience;
+            while (!setup.HasExited && DateTime.UtcNow < giveUpAt)
+            {
+                if (quitRequested.WaitOne(SetupPoll))
+                {
+                    return true;
+                }
+            }
+
+            Log.Write("setup did not take over, so mixr starts as it is");
+        }
+        catch (Exception e)
+        {
+            Log.Write($"setup could not be started: {e.Message}");
+        }
+
+        return false;
+    }
+
+    /// <summary>Starts setup for the version in <see cref="State"/>.</summary>
     /// <param name="windowOpen">Setup opens the window again when it was open.</param>
     /// <returns>False when there is no installer to start yet. A check starts so that the next try can.</returns>
     public bool TryInstall(bool windowOpen)
@@ -100,20 +120,15 @@ public sealed class Updater : IDisposable
         {
             lock (_gate)
             {
-                if (!_state.CanInstall || _offer is null || !_offerReady || _offer.Version != _state.Available)
+                // The download can be hours old, so the file is checked again right before it runs.
+                if (!_state.CanInstall || _offer is null || _offer.Version != _state.Available || !_feed.HasInstaller(_offer))
                 {
                     _checkNow.Release();
                     return false;
                 }
 
-                var version = _offer.Version;
-                var installer = _feed.InstallerPath(version);
-                Directory.CreateDirectory(Path.GetDirectoryName(_triedPath)!);
-                File.WriteAllText(_triedPath, version.ToString());
-                _tried = version;
-                Log.Write($"starting setup for {version}");
-                var setup = StartSetup(installer, windowOpen);
-                Show(new(UpdatePhase.Installing, _running, version));
+                var setup = StartSetup(_offer, windowOpen);
+                Show(new(UpdatePhase.Installing, _running, _offer.Version));
                 _ = ReportFailureAsync(setup);
                 return true;
             }
@@ -152,11 +167,15 @@ public sealed class Updater : IDisposable
         }
     }
 
-    private Process StartSetup(string installer, bool windowOpen)
+    /// <summary>Writes the <c>tried</c> marker first, so a restart that goes wrong cannot loop.</summary>
+    /// <param name="windowOpen">The person is looking, so setup shows its progress and opens the window again.</param>
+    private Process StartSetup(UpdateManifest release, bool windowOpen)
     {
-        var arguments = string.Create(
-            CultureInfo.InvariantCulture,
-            $"/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /LOG=\"{_logPath}\" /update={(windowOpen ? "window" : "tray")}");
+        var installer = _feed.InstallerPath(release.Version);
+        File.WriteAllText(_triedPath, release.Version.ToString());
+        _tried = release.Version;
+        Log.Write($"starting setup for {release.Version}");
+        var arguments = $"{(windowOpen ? "/SILENT" : "/VERYSILENT")} /SUPPRESSMSGBOXES /NORESTART /SP- /LOG=\"{_logPath}\" /update={(windowOpen ? "window" : "tray")}";
         return Process.Start(new ProcessStartInfo(installer, arguments) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(installer)! })!;
     }
 
@@ -223,14 +242,6 @@ public sealed class Updater : IDisposable
         }
 
         var ready = _feed.HasInstaller(manifest);
-        lock (_gate)
-        {
-            if (_offer?.Version != manifest.Version)
-            {
-                _installerLeftOver = ready;
-            }
-        }
-
         Offer(manifest, ready);
         if (!ready)
         {

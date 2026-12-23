@@ -18,18 +18,17 @@ internal sealed class TrayApp : ApplicationContext
     private readonly RegisteredWaitHandle _quitWait;
     private readonly Updater _updater;
     private readonly System.Windows.Forms.Timer _updateCheck = new() { Interval = (int)UpdateCheckEvery.TotalMilliseconds };
-    private readonly DateTime _started = DateTime.UtcNow;
-    private DateTime _lastSound;
+    private long _lastSound = Environment.TickCount64;
     private bool _sounding;
     private Version? _autoTried;
     private MainWindow? _window;
     private StateMessage? _state;
 
     /// <param name="quitRequested">Set by setup while it replaces the program files. The app quits as if the person chose Quit.</param>
-    public TrayApp(string folder, EngineLock engineLock, WaitHandle showRequested, WaitHandle quitRequested)
+    public TrayApp(string folder, EngineLock engineLock, Updater updater, WaitHandle showRequested, WaitHandle quitRequested)
     {
         _folder = folder;
-        _lastSound = _started;
+        _updater = updater;
         _uiThread = new WindowsFormsSynchronizationContext();
         _engine = new Engine(new EngineOptions(folder), engineLock);
         _engine.StateChanged += state => _uiThread.Post(_ => Receive(state), null);
@@ -55,7 +54,6 @@ internal sealed class TrayApp : ApplicationContext
         SystemEvents.SessionEnded += OnSessionEnded;
         _engine.Start();
 
-        _updater = new Updater(typeof(TrayApp).Assembly.GetName().Version ?? UpdateState.DevelopmentVersion, AppFolder.Path, Updater.FeedFromEnvironment());
         _updater.Changed += () => _uiThread.Post(_ => UpdateChanged(), null);
         _updateCheck.Tick += (_, _) => InstallWhenFine();
         _updateCheck.Start();
@@ -89,7 +87,6 @@ internal sealed class TrayApp : ApplicationContext
             _showWait.Unregister(null);
             _quitWait.Unregister(null);
             _updateCheck.Dispose();
-            _updater.Dispose();
             _icon.Dispose();
             _window?.Dispose();
             _engine.Dispose();
@@ -108,7 +105,7 @@ internal sealed class TrayApp : ApplicationContext
         var sounding = state.Plan.CarriesSound;
         if (sounding || _sounding)
         {
-            _lastSound = DateTime.UtcNow;
+            _lastSound = Environment.TickCount64;
         }
 
         _sounding = sounding;
@@ -132,7 +129,7 @@ internal sealed class TrayApp : ApplicationContext
 
     private void InstallWhenFine()
     {
-        var now = DateTime.UtcNow;
+        var now = Environment.TickCount64;
         if (_sounding)
         {
             _lastSound = now;
@@ -140,7 +137,7 @@ internal sealed class TrayApp : ApplicationContext
 
         var update = _updater.State;
         if (update.Available != _autoTried
-            && UpdatePolicy.ShouldInstall(update, _window is not null, now - _lastSound, now - _started, _updater.InstallerLeftOver))
+            && UpdatePolicy.ShouldInstall(update, _window is not null, TimeSpan.FromMilliseconds(now - _lastSound)))
         {
             _autoTried = update.Available;
             InstallUpdate();
