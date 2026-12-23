@@ -324,7 +324,7 @@ try {
     $runAfterInstall = Get-RunValue 'mixr'
 
     Step 'Automatic update from A to B'
-    $testApp = Join-Path $dataDir 'parked-app\mixr-test-app.exe'
+    $testApp = Join-Path $env:TEMP 'mixr-parked-app\mixr-test-app.exe'
     New-Item -ItemType Directory -Force (Split-Path $testApp) | Out-Null
     Copy-Item (Join-Path $env:windir 'System32\cmd.exe') $testApp
     # One closed app whose file exists: the guard has nothing to put back and stays alive for it.
