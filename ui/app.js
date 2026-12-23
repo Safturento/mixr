@@ -119,7 +119,7 @@ function render() {
   paint($('#titlebar'), `<p id="event" role="status">${esc(eventText)}</p>
     <button class="tb" data-act="undo" ${S.canUndo ? '' : 'disabled'}>Undo</button>
     <button class="tb ${config.paused ? 'on' : ''}" data-act="pause">${config.paused ? 'Resume all routes' : 'Pause all routes'}</button>
-    <button class="tb" data-act="select" data-kind="settings" ${isSel('settings') ? 'aria-current="true"' : ''}>Settings</button>`);
+    <button class="tb" data-act="select" data-kind="settings" ${isSel('settings') ? 'aria-current="true"' : ''}>${S.update?.phase === 'didNotInstall' ? 'Settings (update failed)' : 'Settings'}</button>`);
 
   const { srcs, outs } = rows();
   const wiresAt = (key, id) => uniq(plan.connections.filter(c => c[key] === id).map(c => c.route)).length;
@@ -293,11 +293,11 @@ function updateRow() {
     current: ['Up to date', 'yes'],
     couldNotCheck: ['Could not check for updates. mixr tries again soon.', 'bad'],
     downloading: [`Downloading ${u.available}`, ''],
-    ready: [`${u.available} is ready`, ''],
+    ready: [`Update ${u.available} is ready`, ''],
     installing: [`Installing ${u.available}. mixr restarts in a moment.`, ''],
-    didNotInstall: [`${u.available} did not install`, 'bad'],
+    didNotInstall: [`Update ${u.available} did not install`, 'bad'],
   }[u.phase];
-  const when = u.phase === 'ready' ? 'mixr installs it by itself when this window is closed and no route has carried sound for 2 minutes, or the next time mixr starts. ' : u.phase === 'didNotInstall' ? 'mixr will not try again by itself. ' : '';
+  const when = u.phase === 'ready' ? 'mixr installs it by itself when this window is closed and no route has played for 2 minutes, or the next time mixr starts. ' : u.phase === 'didNotInstall' ? 'mixr will not try again by itself. ' : '';
   return `<div class="row"><span>mixr ${esc(u.running)}</span><span class="truth ${tone}">${esc(text)}</span>${u.canInstall ? `<button class="btn" data-act="install">${u.phase === 'ready' ? 'Install now' : 'Try again'}</button>` : ''}</div>
     ${u.canInstall ? `<p class="note">${when}Installing interrupts all routes for a few seconds.</p>` : ''}`;
 }

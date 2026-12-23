@@ -63,11 +63,11 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Messages]
 WinVersionTooLowError=mixr needs Windows 11.
-WelcomeLabel2=This installs [name/ver] for your Windows account. It does not need administrator rights.%n%nIf mixr is running, its routes stop for a few seconds and your apps play where they normally do.
+WelcomeLabel2=This installs [name/ver] for your Windows account. It does not need administrator rights.%n%nIf mixr is running, setup stops it. Your apps then play where they normally do until mixr starts again.
 WizardSelectTasks=Startup
-SelectTasksDesc=Should mixr start when you sign in?
-SelectTasksLabel2=mixr then starts in the tray, without opening its window. You can change this later in its settings.
-FinishedLabel=[name] is installed. It keeps itself up to date and waits with an update until no route is playing.
+SelectTasksDesc=Should mixr start when you sign in to Windows?
+SelectTasksLabel2=mixr would start in the system tray, without opening its window. You can change this later in its Settings.
+FinishedLabel=[name] is installed. It updates itself when its window is closed and no route is playing.
 
 [Tasks]
 Name: "autostart"; Description: "Start mixr with Windows"
@@ -325,7 +325,7 @@ begin
   if (CurPageID = wpFinished) and not InstallDone then
   begin
     WizardForm.FinishedHeadingLabel.Caption := 'mixr was not installed';
-    WizardForm.FinishedLabel.Caption := 'Another program is using the mixr folder. Close it, then run this setup again.';
+    WizardForm.FinishedLabel.Caption := 'Another program is using the mixr folder. Close it, then run this setup again. A version that was installed before still works.';
     WizardForm.RunList.Visible := False;
     if WizardForm.RunList.Items.Count > 0 then
       WizardForm.RunList.Checked[0] := False;
@@ -446,11 +446,11 @@ begin
   if Names = '' then
     Names := '  (mixr could not read which)' + #13#10;
   Question :=
-    'These apps are closed, and Windows still sends their sound to a silent device:' + #13#10#13#10 +
+    'These apps are closed, and Windows still sends their sound to the quiet device:' + #13#10#13#10 +
     Names + #13#10 +
     'mixr can only put them back while they are open. If you remove mixr now, they stay silent ' +
     'until you choose another output for them in the Windows sound settings.' + #13#10#13#10 +
-    'Remove mixr anyway? Choose No to stop. mixr then keeps watching and puts each app back when you open it.';
+    'Remove mixr anyway? Choose No to keep mixr. It then puts each app back when you open it.';
   if UninstallSilent then
     Answer := IDNO
   else

@@ -108,7 +108,7 @@ function Invoke-Uninstall([string]$LogName) {
     $arguments = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=`"$log`"")
     Write-Host "> unins000.exe $($arguments -join ' ')"
     $code = Invoke-AndWait (Join-Path $appDir 'unins000.exe') $arguments
-    Wait-Until 120 'the uninstaller to end' { -not (Get-Process | Where-Object { $_.ProcessName -match '^(unins\d+|_iu14D2N)' }) } | Out-Null
+    Wait-Until 120 'the uninstaller to end' { -not (Get-Process | Where-Object { $_.ProcessName -match '^_?unins' }) } | Out-Null
     return $code
 }
 

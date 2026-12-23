@@ -33,7 +33,7 @@ for (const [name, { page: back, text, quiet }] of Object.entries(themes)) {
 }
 
 await page.setViewportSize({ width: 124, height: 124 });
-await page.setContent(`<style>body{margin:0}svg{display:block;width:124px;height:124px}</style>${svg}`);
+await page.setContent(`<style>body{margin:0}svg{display:block;width:100px;height:100px;margin:12px}</style>${svg}`);
 writeFileSync(new URL('wizard-small.png', installer), await page.screenshot({ omitBackground: true }));
 await browser.close();
 

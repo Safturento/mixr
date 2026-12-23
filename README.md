@@ -23,7 +23,7 @@ The wizard asks for a folder and whether mixr starts with Windows.
 
 ### Updates
 
-mixr updates itself. It looks for a new version when it starts and every hour, and downloads it in the background. It installs the update when its window is closed and no route has carried sound for two minutes. If it did not get the chance, it installs the update the next time it starts. Routes stop for a few seconds while it restarts.
+mixr updates itself. It looks for a new version when it starts and every hour, and downloads it in the background. It installs the update when its window is closed and no route has played for two minutes, or else the next time it starts. Routes stop for a few seconds while it restarts.
 
 **Settings** shows the version and has an **Install now** button when an update is ready. If an update does not install, mixr says so there and does not try that version again by itself. `%LOCALAPPDATA%\mixr\update.log` says what went wrong.
 

@@ -185,7 +185,7 @@ try {
   page = await open('ready');
   await page.getByRole('button', { name: 'Settings' }).click();
   await expectText('a ready update is named', await page.locator('#drawer').innerText(), '0.1.43 is ready');
-  await expectText('and says when mixr installs it', await page.locator('#drawer').innerText(), 'no route has carried sound for 2 minutes');
+  await expectText('and says when mixr installs it', await page.locator('#drawer').innerText(), 'no route has played for 2 minutes');
   await expectText('and that installing interrupts routes', await page.locator('#drawer').innerText(), 'Installing interrupts all routes for a few seconds.');
   await page.shot('update-ready');
   const install = page.getByRole('button', { name: 'Install now' });
@@ -203,7 +203,7 @@ try {
   await page.close();
 
   page = await open('didnotinstall');
-  await page.getByRole('button', { name: 'Settings' }).click();
+  await page.getByRole('button', { name: 'Settings (update failed)' }).click();
   await expectText('an update that did not install is named', await page.locator('#drawer').innerText(), '0.1.43 did not install');
   await expectText('and that it will not retry by itself', await page.locator('#drawer').innerText(), 'mixr will not try again by itself.');
   await page.shot('update-failed');
