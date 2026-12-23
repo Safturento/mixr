@@ -1,0 +1,2 @@
+# Inno Setup reads CRLF scripts for certain. Everything else in the repository is LF.
+*.iss text eol=crlf

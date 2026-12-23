@@ -53,7 +53,15 @@ public sealed record Plan(
     ImmutableDictionary<string, RouteReport> Routes,
     ImmutableArray<Connection> Connections,
     ImmutableSortedDictionary<string, string> Homes,
-    bool QuietReady);
+    bool QuietReady)
+{
+    /// <summary>
+    /// A route has sound right now, so stopping mixr would cut it off or move it. Sound that mixr leaves alone does not
+    /// count, and neither does an app that has a session but is silent. A microphone counts as sound whenever it is routed.
+    /// </summary>
+    [JsonIgnore]
+    public bool CarriesSound => Connections.Any(c => c.Sounding && (c.Runs || c.Direct));
+}
 
 /// <param name="Tests">Whether each of the route's conditions holds, in order.</param>
 /// <param name="Echo">Apps that reach a device twice: directly, and inside a copy of another device.</param>

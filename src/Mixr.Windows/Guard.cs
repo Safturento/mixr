@@ -20,9 +20,12 @@ public static class Guard
         Process.Start(start)?.Dispose();
     }
 
-    /// <summary>Runs as the guard when the command line asks for it. Without a process id there is no engine to wait for.</summary>
+    /// <summary>
+    /// Runs as the guard when the command line asks for it. Without a process id there is no engine to wait for.
+    /// When setup asks mixr to quit, the guard finishes its current try and leaves. The journal stays for the next start.
+    /// </summary>
     /// <returns>False when this is a normal start.</returns>
-    public static bool TryRun(string[] args)
+    public static bool TryRun(string[] args, WaitHandle quit)
     {
         if (args is not [Argument, .. var engine])
         {
@@ -45,7 +48,10 @@ public static class Guard
                 }
             }
 
-            Thread.Sleep(RetryInterval);
+            if (quit.WaitOne(RetryInterval))
+            {
+                return true;
+            }
         }
 
         return true;

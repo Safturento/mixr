@@ -330,6 +330,42 @@ public class PlannerTests
         Assert.Equal([false, true], plan.Routes["downstairs"].Tests.ToArray());
     }
 
+    [Fact]
+    public void A_route_carries_sound_while_its_app_plays()
+    {
+        Assert.True(Planner.Build(Config(Downstairs), World()).CarriesSound);
+    }
+
+    [Fact]
+    public void An_app_that_windows_plays_directly_counts_because_it_moves_back_when_mixr_stops()
+    {
+        var plan = Planner.Build(Config(Downstairs with { Outputs = [new("edifier", 100, 0)] }), World());
+
+        Assert.True(plan.Connections.Single(c => c.Route == "downstairs").Direct);
+        Assert.True(plan.CarriesSound);
+    }
+
+    [Fact]
+    public void An_app_that_has_a_session_but_is_silent_carries_nothing()
+    {
+        var world = World() with { Apps = [.. World().Apps.Select(a => a with { Playing = false })] };
+
+        Assert.False(Planner.Build(Config(Downstairs), world).CarriesSound);
+    }
+
+    [Fact]
+    public void Sound_that_no_route_touches_is_not_cut_by_stopping_mixr()
+    {
+        Assert.False(Planner.Build(Config(), World()).CarriesSound);
+        Assert.False(Planner.Build(Config(Downstairs) with { Paused = true }, World()).CarriesSound);
+    }
+
+    [Fact]
+    public void A_routed_microphone_counts_as_sound_for_as_long_as_it_is_there()
+    {
+        Assert.True(Planner.Build(Config(MicTo("cable")), World()).CarriesSound);
+    }
+
     private static Route NeedsQuiet { get; } = Downstairs with { Outputs = [new("edifier", 60, 0), new("office", 80, 150)] };
 
     private static (string Device, int Late)[] Late(Plan plan, string route) =>
