@@ -7,7 +7,7 @@ const I = { x: icon('M3 3l8 8M11 3l-8 8'), up: icon('M3 8.5l4-4 4 4'), down: ico
 const list = (a, word = 'and') => a.length < 2 ? a.join('') : a.slice(0, -1).join(', ') + ` ${word} ` + a.at(-1);
 const uniq = a => [...new Set(a)];
 
-let S = null, view = { sel: null, shut: false, picker: null }, eventText = '', force = false;
+let S = null, view = { sel: null, shut: false, picker: null }, eventText = '', said = '', force = false;
 const engine = connect(receive);
 let sent = 0, sentAt = 0;
 function send(message) { sentAt = Date.now(); engine.send({ ...message, seq: ++sent }); }
@@ -189,6 +189,16 @@ function drawer() {
   return { route: () => routeEditor(routeById(s.id), chev), source: () => sourceFacts(s.id, chev), output: () => outputFacts(s.id, chev), windows: () => windowsFacts(chev), settings: () => settings(chev), intro: () => intro(chev) }[s.kind]();
 }
 
+const ownDevice = id => { const own = S.world.apps.find(a => a.id === id)?.ownOutput; return outDev(own)?.connected ? own : S.world.defaultOut; };
+const playItself = (r, o) => r.sources.filter(s => s.kind === 'app' && outDev(resolveOutput(o.device)) && ownDevice(s.id) === resolveOutput(o.device)).map(s => appName(s.id));
+const isChanged = o => o.level !== 100 || o.delay > 0;
+// An app that plays somewhere by itself ignores a level and delay there, so setting one makes the route take the app over.
+// `took` is the field that did it. Clearing that field before leaving it gives the app back, so typing 100 over 100 changes nothing.
+let took = null;
+function takeOver(r, o, field) {
+  if (took && took === r.id + field) r.only = isChanged(o);
+  else if (!r.only && isChanged(o) && playItself(r, o).length) { r.only = true; took = field ? r.id + field : null; }
+}
 const isBluetooth = o => !!outDev(resolveOutput(o.device))?.bluetooth;
 function routeEditor(r, chev) {
   const st = routeStatus(r), p = S.plan.routes[r.id], i = S.config.routes.indexOf(r), id = `data-route="${r.id}"`;
@@ -203,11 +213,13 @@ function routeEditor(r, chev) {
   const problem = c => {
     if (c.status === 'covered' && isBroken(c.by)) return problem(c.by);
     if (c.status === 'covered') return { t: c.by.route === r.id ? `Same as ${refName(c.by.asked, 'output')} above, so skipped` : `${srcTitle(c.source)} uses ${c.by.level}% and ${c.by.delay} ms from ${via(c.by.route)}, which is higher in the list` };
-    if (c.status === 'already') return { t: 'Already plays here. Level and delay have no effect' };
+    if (c.status === 'already') return { t: 'Already plays here' };
     return { t: { missing: 'Not connected', held: 'In exclusive use by another app. Retrying', loop: 'Left out: this would feed back into itself', noQuiet: 'Needs a quiet device (see Settings), or one output at 100% and 0 ms with the others at 80 ms or more', refused: `Windows does not let mixr take ${appName(c.source.id)}. Retrying` }[c.status], bad: true };
   };
   const apps = r.sources.filter(s => s.kind === 'app');
   const bt = r.outputs.filter(isBluetooth), wired = r.outputs.filter(o => !isBluetooth(o));
+  const alreadyOn = o => p.gate === 'active' ? mine.filter(c => c.asked === o.device && c.status === 'already').map(c => appName(c.source.id)) : r.only ? [] : playItself(r, o);
+  const ignored = r.outputs.filter(o => isChanged(o) && alreadyOn(o).length);
   const lag = bt.length && wired.length && r.outputs.every(o => !o.delay);
   const slow = lag ? [] : mine.filter(c => c.status === 'ok' && c.late > c.delay), isApp = slow.some(c => c.source.kind === 'app');
   const slowNote = `Copying the sound takes ${Math.min(...slow.map(c => c.late))} ms, so ${isApp && !r.only ? 'it plays at least that long after the app itself' : isApp && slow.length > 1 ? 'these outputs all play later than you set, by the same amount' : 'it plays later than you set'}.`
@@ -248,6 +260,7 @@ function routeEditor(r, chev) {
         <span class="unit"><input class="num" type="number" min="0" max="2000" step="5" value="${o.delay}" data-in="delay" data-n="${n}" ${id} aria-label="Delay on ${nm}, milliseconds"><span>ms</span></span>
         <button class="icon" data-act="delOutput" data-n="${n}" ${id} aria-label="Remove ${nm}">${I.x}</button></div>`; }).join('')}
       <button class="btn" data-k="addout" data-act="pick" data-what="output" ${id} style="margin-top:4px">Add output</button>
+      ${ignored.length ? `<p class="note" data-k="ignored">Windows already plays ${esc(list(ignored.map(o => `${list(alreadyOn(o))} on ${devName(resolveOutput(o.device))}`)))}, so that sound ignores the level and delay set there. <button class="btn" data-act="takeOver" ${id}>Play only on the outputs here</button></p>` : ''}
       ${lag ? `<p class="note" data-k="lag">${esc(refName(bt[0].device, 'output'))} is Bluetooth and plays late. Delay the others so they match. <button class="btn" data-act="suggestDelay" ${id}>Delay the others by 150 ms</button></p>` : ''}
       ${slow.length ? `<p class="note" data-k="slow">${esc(slowNote)}</p>` : ''}
       ${p.echo?.length ? `<p class="note bad" data-k="echo">${esc(list(uniq(p.echo.map(e => appName(e.app)))))} reaches ${esc(devName(p.echo[0].device))} twice: directly and inside this copy. You will hear an echo.</p>` : ''}</div></div>`;
@@ -363,8 +376,10 @@ function drawPicker() {
 function closePicker(refocus = true) { if (!view.picker) return; const { what, route } = view.picker; view.picker = null; render(); if (refocus) document.querySelector(`#drawer [data-act="pick"][data-what="${what}"][data-route="${route}"]`)?.focus(); }
 
 function edit(id, fn, key) {
-  const r = structuredClone(routeById(id));
+  const was = routeById(id), r = structuredClone(was);
+  if (id + key !== took) took = null;
   fn(r);
+  said = whereNow(was, r) || said;
   S.config.routes = S.config.routes.map(x => x.id === id ? r : x);
   send({ type: 'putRoute', route: r, gesture: key });
 }
@@ -401,14 +416,15 @@ const actions = {
   delTest(d) { edit(d.route, r => r.tests.splice(+d.n, 1)); $('#drawer [data-act="addTest"]')?.focus(); },
   addTest(d) { edit(d.route, r => { const o = r.outputs.find(o => o.device !== 'default' && !r.tests.some(t => t.device === o.device)); r.tests.push(o ? { kind: 'connected', flow: 'output', device: o.device, is: true } : { kind: 'default', flow: 'output', device: S.world.defaultOut, is: true }); }); afterAnswer(() => { const all = [...document.querySelectorAll('#drawer [data-in="testSubject"]')]; if (all.length < routeById(d.route)?.tests.length) return false; all.at(-1)?.focus(); }); },
   suggestTest(d) { edit(d.route, r => r.tests.push({ kind: 'connected', flow: 'output', device: d.dev, is: true })); $('#drawer [data-act="addTest"]')?.focus(); },
-  suggestDelay(d) { edit(d.route, r => r.outputs.forEach(o => { if (!isBluetooth(o)) o.delay = 150; })); const n = routeById(d.route).outputs.findIndex(o => !isBluetooth(o)); $(`#drawer [data-in="delay"][data-n="${n}"]`)?.focus(); },
+  suggestDelay(d) { edit(d.route, r => r.outputs.forEach(o => { if (!isBluetooth(o)) { o.delay = 150; takeOver(r, o); } })); afterAnswer(() => { const n = routeById(d.route)?.outputs.findIndex(o => !isBluetooth(o)); $(`#drawer [data-in="delay"][data-n="${n}"]`)?.focus(); }); },
+  takeOver(d) { edit(d.route, r => r.only = true); afterAnswer(() => { $('#drawer [name="only"]:checked')?.focus(); }); },
   followWindows(d) { send({ type: 'followWindows', app: d.app }); },
 };
 const clampNum = el => Math.round(Math.min(+el.max, Math.max(+el.min, +el.value || 0)));
 const inputs = {
   name(el, d) { edit(d.route, r => r.name = el.value.trim() || null, 'name'); },
-  level(el, d) { if (el.value !== '') edit(d.route, r => r.outputs[d.n].level = clampNum(el), 'level' + d.n); },
-  delay(el, d) { if (el.value !== '') edit(d.route, r => r.outputs[d.n].delay = clampNum(el), 'delay' + d.n); },
+  level(el, d) { if (el.value !== '') edit(d.route, r => { r.outputs[d.n].level = clampNum(el); takeOver(r, r.outputs[d.n], 'level' + d.n); }, 'level' + d.n); },
+  delay(el, d) { if (el.value !== '') edit(d.route, r => { r.outputs[d.n].delay = clampNum(el); takeOver(r, r.outputs[d.n], 'delay' + d.n); }, 'delay' + d.n); },
   only(el, d) { edit(d.route, r => r.only = !!el.value); }, match(el, d) { edit(d.route, r => r.match = el.value); },
   testSubject(el, d) { const [k, flow, device] = el.value.split(':'); edit(d.route, r => r.tests[d.n] = k === 'def' ? { kind: 'default', flow, device: S.world[flow === 'output' ? 'defaultOut' : 'defaultIn'] ?? S.world[flow + 's'][0]?.id ?? 'default', is: true } : { kind: 'connected', flow, device, is: true }); },
   testIs(el, d) { edit(d.route, r => r.tests[d.n].is = !!el.value); }, testDevice(el, d) { edit(d.route, r => r.tests[d.n].device = el.value); },
@@ -423,7 +439,7 @@ document.addEventListener('click', e => {
   if (el?.isConnected && !el.disabled) actions[el.dataset.act](el.dataset, el);
 });
 document.addEventListener('input', e => { const f = inputs[e.target.dataset.in]; if (f) f(e.target, e.target.dataset); });
-document.addEventListener('focusout', e => { if (e.target.matches?.('.num')) setTimeout(render); });
+document.addEventListener('focusout', e => { took = null; if (e.target.matches?.('.num')) setTimeout(render); });
 for (const [on, off] of [['mouseover', 'mouseout'], ['focusin', 'focusout']]) {
   $('#board').addEventListener(on, e => { const el = e.target.closest('[data-lane],.end'); if (el && (on === 'mouseover' || e.target.matches(':focus-visible'))) highlight(el); });
   $('#board').addEventListener(off, () => highlight(null));
@@ -452,14 +468,20 @@ document.addEventListener('keydown', e => {
   }
 });
 
+function whereNow(was, r) {
+  const apps = list(r.sources.filter(s => s.kind === 'app').map(s => appName(s.id)));
+  return was && was.only !== r.only && apps && `${routeName(r)} is now set to play ${apps} ${r.only ? 'only on its outputs' : 'on its outputs and on the Windows default'}.`;
+}
 function narrate(was, now) {
   if (!was) return;
   const names = f => now.config.routes.filter(f).map(routeName), active = (s, r) => s.plan.routes[r.id]?.gate === 'active';
   const moved = kind => now.world[kind].filter(d => (was.world[kind].find(x => x.id === d.id)?.connected ?? false) !== d.connected);
   const lines = [
+    said,
     ...uniq([...moved('outputs'), ...moved('inputs')].map(d => `${devName(d.id)} ${d.connected ? 'connected' : 'disconnected'}.`)),
     was.world.defaultOut !== now.world.defaultOut && `Windows default output is now ${devName(now.world.defaultOut)}.`,
     was.world.defaultIn !== now.world.defaultIn && `Windows default input is now ${devName(now.world.defaultIn)}.`,
+    ...now.config.routes.map(r => whereNow(was.config.routes.find(x => x.id === r.id), r)),
     was.config.routes.length > now.config.routes.length && 'Route deleted. Undo brings it back.',
   ].filter(Boolean);
   const started = names(r => was.plan.routes[r.id] && !active(was, r) && active(now, r)), stopped = names(r => active(was, r) && !active(now, r));
@@ -469,6 +491,7 @@ function narrate(was, now) {
     const old = was.plan.routes[r.id] && active(was, r) ? brokenIn(r, was) : [], news = active(now, r) ? brokenIn(r).filter(x => !old.includes(x)) : [];
     if (news.length) lines.push(`${routeName(r)}: ${list(news)}.`);
   }
+  said = '';
   if (lines.length) eventText = lines.join(' ');
 }
 

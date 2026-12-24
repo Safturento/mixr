@@ -48,7 +48,7 @@ Windows needs 80 ms to hand over the sound of an app and play a copy of it. Whet
 - One output at 100% and 0 ms, and the others at 80 ms or more: Windows plays the app on the first output directly. Nothing is late.
 - Every output at 80 ms or more: the copies are ready in time. Nothing is late.
 - Anything else, such as two outputs at 0 ms: all outputs move back by the same amount, at most 80 ms, so they still match each other. The window shows the real delay of each one.
-- An app that also plays on its own output: its copies are heard after 80 ms or after their delay, whichever is longer.
+- An app that also plays on its own output: its copies are heard after 80 ms or after their delay, whichever is longer. mixr cannot change the level or delay on that output, so setting one there switches the route to "only on the outputs here".
 
 A copy of a whole device takes 45 ms, and a microphone 90 ms.
 

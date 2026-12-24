@@ -163,6 +163,57 @@ try {
   await page.shot('overlap');
   await page.close();
 
+  page = await open('beside');
+  const beside = async () => (await page.locator('#drawer [name="only"]:checked').getAttribute('value')) !== '1';
+  const ofDefault = what => page.getByLabel(`${what} on Windows default output`);
+  check('a route can leave an app on its own output', await beside() && await page.locator('[data-k="ignored"]').count() === 0);
+  await ofDefault('Delay').selectText();
+  await page.keyboard.type('150', { delay: 60 });
+  await page.waitForTimeout(150);
+  check('setting a delay there takes the app over', !await beside());
+  await expectText('and says so', await page.locator('#event').innerText(), 'House-wide is now set to play Spotify only on its outputs.');
+  await expectText('the delay is on the wire', await page.locator('#wires').textContent(), '150 ms');
+  check('nothing plays late', await page.locator('[data-k="slow"]').count() === 0);
+  await page.shot('taken-over');
+  await page.getByLabel('here and on the Windows default').check();
+  await page.waitForTimeout(150);
+  await expectText('a delay that does not count is pointed out', await page.locator('#drawer').innerText(), 'Windows already plays Spotify on Office speakers, so that sound ignores the level and delay set there.');
+  await page.shot('ignored');
+  await page.getByRole('button', { name: 'Play only on the outputs here' }).click();
+  await page.waitForTimeout(150);
+  check('the button leaves the focus on the new choice', await page.evaluate(() => document.activeElement.name === 'only' && document.activeElement.checked));
+  check('and can be made to count', !await beside() && await page.locator('[data-k="ignored"]').count() === 0);
+  await page.close();
+
+  page = await open('beside');
+  await ofDefault('Level').last().fill('60');
+  await page.waitForTimeout(150);
+  check('setting a level takes the app over too', !await beside());
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await page.waitForTimeout(150);
+  check('undo gives the app back', await beside());
+  await expectText('and says so', await page.locator('#event').innerText(), 'on its outputs and on the Windows default');
+  await page.getByRole('button', { name: 'Delay the others by 150 ms' }).click();
+  await page.waitForTimeout(150);
+  check('the suggested delay takes the app over', !await beside());
+  check('and shows the delay in the field it moves to', await page.evaluate(() => document.activeElement.dataset.in === 'delay' && document.activeElement.value === '150'));
+  await page.close();
+
+  page = await open('beside');
+  await page.locator('#drawer').getByRole('switch').first().click();
+  await page.waitForTimeout(150);
+  await ofDefault('Delay').fill('150');
+  await page.waitForTimeout(150);
+  check('a route that is off takes the app over too', !await beside());
+  await page.getByLabel('here and on the Windows default').check();
+  await page.waitForTimeout(150);
+  check('and points out a delay that does not count', await page.locator('[data-k="ignored"]').count() === 1);
+  await ofDefault('Delay').click();
+  for (const key of ['End', 'Backspace', 'Backspace', 'Backspace', '0']) await page.keyboard.press(key, { delay: 60 });
+  await page.waitForTimeout(150);
+  check('clearing the delay leaves the app where it was', await beside() && await page.locator('[data-k="ignored"]').count() === 0);
+  await page.close();
+
   page = await open('voicemeeter');
   await expectText('a route with a direct output needs no quiet device', await page.lane('Music downstairs'), 'Playing');
   const level = page.getByLabel('Level on Edifier downstairs, percent');
