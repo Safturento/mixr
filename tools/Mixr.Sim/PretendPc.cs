@@ -88,6 +88,9 @@ internal sealed class PretendPc
                     mic,
                 ];
                 break;
+            case "beside":
+                routes = [downstairs with { Name = "House-wide", Only = false, Outputs = [new(DeviceKeys.Default, 100, 0), new("edifier", 100, 0)] }, calls, mic];
+                break;
             case "ready":
                 Do("update", "ready", false);
                 break;
